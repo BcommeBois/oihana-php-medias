@@ -16,6 +16,7 @@ use oihana\exceptions\BindException ;
 use oihana\exceptions\http\HttpException ;
 use oihana\exceptions\ValidationException ;
 use oihana\medias\controllers\traits\MediaHeldTrait ;
+use oihana\medias\controllers\traits\MediaPortraitTrait ;
 use oihana\medias\controllers\traits\MediaPropertyWriteTrait ;
 use oihana\medias\enums\MediaRelation ;
 
@@ -45,7 +46,8 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
  *
  * Without {@see MediaRelation::RESOURCE}, it is the generic {@see DocumentsController} : a controller with rules of its own
  * extends it, and its definition says whether its documents have media. {@see MediaRelation::HELD} works with or without it :
- * the media of the records a document holds ({@see MediaHeldTrait}).
+ * the media of the records a document holds ({@see MediaHeldTrait}). So does {@see MediaRelation::PORTRAITS} : the documents are
+ * persons, or records linked to a person, shown with their photo ({@see MediaPortraitTrait}).
  *
  * @author  Marc Alcaraz
  * @package oihana\medias\controllers
@@ -69,7 +71,8 @@ class MediaDocumentsController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
-        $this->initializeMediaHeld( $container , $init ) ;
+        $this->initializeMediaHeld     ( $container , $init )
+             ->initializeMediaPortraits( $container , $init ) ;
 
         if ( isset( $init[ MediaRelation::RESOURCE ] ) )
         {
@@ -78,10 +81,11 @@ class MediaDocumentsController extends DocumentsController
     }
 
     use MediaHeldTrait          ,
+        MediaPortraitTrait      ,
         MediaPropertyWriteTrait ;
 
     /**
-     * Links the media the request names, then gives those of the result their copies.
+     * Links the media the request names, then gives those of the result their copies, and the persons their photo.
      *
      * @param Request|null $request The request.
      * @param array<mixed> $init    The options given to the model (by reference).
@@ -108,6 +112,7 @@ class MediaDocumentsController extends DocumentsController
         }
 
         $this->showMediaHeld( $request , $result ) ;
+        $this->showMediaPortraits( $result ) ;
     }
 
     /**

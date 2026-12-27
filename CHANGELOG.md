@@ -29,6 +29,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 - 2026-12-27 — A wiki, in English and in French : getting started, catalogues, storages, folders and trash, shares, links,
   properties, security and rights, commands, tests. `composer wiki:links` checks its links and their anchors, and the CI runs
   it.
+- 2026-12-27 — A record may show the photo of a person it is linked to : the record of a colleague, with the photo of their
+  account. The application tells whose photo each record shows, with the interface `MediaPortraitOwners`, given to
+  `MediaPortraits::show()` or to a controller (`MediaRelation::PORTRAIT_OWNERS`). The photo is read, never copied.
+  `MediaDocumentsController` shows the photo of the persons too (`MediaRelation::PORTRAITS`). Without these options, nothing
+  changes.
 
 ### Changed
 

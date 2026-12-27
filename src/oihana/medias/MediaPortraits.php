@@ -56,6 +56,9 @@ use function oihana\medias\helpers\mediaTrashCondition ;
  * `[ 'contentUrl' => '…' ]` alone, without a key nor copies, so that a reader tells it from a photo of the media library, and
  * {@see find()} never gives it.
  *
+ * A record that is not a person may show the photo of one : {@see MediaPortraitOwners} tells whose. The address of the photo stays
+ * the one of the person.
+ *
  * In the catalogue, a photo has the name its person had when it was sent, the given one then the family one.
  *
  * The persons are read apart, once they are : their model holds nothing of the photo, so what reads a person to check his
@@ -250,14 +253,15 @@ final readonly class MediaPortraits
      * Gives a person, or each person of a list, the photo to show, under the name of the property : its key, its format, its
      * address and its copies ; its address alone when it comes from elsewhere ; null without one. The whole list is read at once.
      *
-     * @param mixed $result A person, a list of persons, or anything else, left as it is (by reference).
+     * @param mixed                    $result A person, a list of persons, or anything else, left as it is (by reference).
+     * @param MediaPortraitOwners|null $owners Whose photo each record shows ; null when the records are the persons.
      *
      * @return void
      *
      * @throws BindException
      * @throws InvalidArgumentException When the key of a person cannot be read.
      */
-    public function show( mixed &$result ) :void
+    public function show( mixed &$result , ?MediaPortraitOwners $owners = null ) :void
     {
         $persons = is_array( $result ) && array_is_list( $result ) ? $result : [ $result ] ;
         $keys    = array_filter( array_map( self::keyOf( ... ) , $persons ) , is_string( ... ) ) ;
@@ -267,7 +271,8 @@ final readonly class MediaPortraits
             return ;
         }
 
-        $images = $this->images( array_values( $keys ) ) ;
+        $keys   = array_values( $keys ) ;
+        $images = $owners === null ? $this->images( $keys ) : $this->imagesOf( $owners->persons( $keys ) ) ;
 
         if ( !is_array( $result ) || !array_is_list( $result ) )
         {
@@ -288,7 +293,7 @@ final readonly class MediaPortraits
      * Writes the photo of a person in his record.
      *
      * @param mixed                                  $person The person, an object or an array ; anything else is left as it is (by reference).
-     * @param array<array-key, array<string, mixed>> $images The photos to show, by the key of the person.
+     * @param array<array-key, array<string, mixed>> $images The photos to show, by the key of the record.
      */
     private function give( mixed &$person , array $images ) :void
     {
@@ -350,6 +355,23 @@ final readonly class MediaPortraits
         }
 
         return $images ;
+    }
+
+    /**
+     * Returns the photo to show for several records, that of the person each one shows.
+     *
+     * @param array<array-key, string> $persons The keys of the persons, by the key of the record.
+     *
+     * @return array<array-key, array<string, mixed>> The photos, by the key of the record ; one without a photo is left out.
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of a person cannot be read.
+     */
+    private function imagesOf( array $persons ) :array
+    {
+        $images = $this->images( array_values( array_unique( $persons ) ) ) ;
+
+        return array_filter( array_map( static fn( string $person ) :?array => $images[ $person ] ?? null , $persons ) ) ;
     }
 
     /**

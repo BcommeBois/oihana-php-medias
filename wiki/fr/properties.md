@@ -107,6 +107,14 @@ $portraits->clear  ( '12' , 'lea' ) ;
 
 Une personne sans photo peut en avoir une ailleurs, chez son fournisseur d'identité par exemple : une classe qui respecte l'interface `MediaPortraitFallback` en donne l'adresse.
 
+**Une fiche peut montrer la photo d'une autre personne.** Par exemple, Paul a un compte avec une photo, et sa fiche de collègue est rangée ailleurs. La bibliothèque ne sait pas que les deux vont ensemble : l'application le lui dit, avec une classe qui respecte l'interface `MediaPortraitOwners`.
+
+```php
+$portraits->show( $colleagues , $owners ) ; // chaque fiche reçoit la photo de son compte
+```
+
+Dans un contrôleur, ce sont deux options de `MediaDocumentsController` : `MediaRelation::PORTRAITS` et `MediaRelation::PORTRAIT_OWNERS`. La photo n'est pas copiée : si Paul la change, sa fiche suit. Une fiche sans compte, ou dont le compte n'a pas de photo, reçoit `null`.
+
 ## Dans la base
 
 Un lien est une arête, de la fiche vers le média, avec le nom de la propriété et la position. Un index **unique** sur `[ _from , _to , property ]` empêche de relier deux fois le même média.

@@ -75,6 +75,12 @@ class MediaRelation
     public const string OPEN = 'mediaRelationOpen' ;
 
     /**
+     * The option of whose photo the records of a controller show, when these records are not the persons themselves : a
+     * {@see \oihana\medias\MediaPortraitOwners}, or its service in the container. It goes with {@see self::PORTRAITS}. Optional.
+     */
+    public const string PORTRAIT_OWNERS = 'mediaPortraitOwners' ;
+
+    /**
      * The option of the photo of the persons a controller shows : a {@see \oihana\medias\MediaPortraits}, or its service in
      * the container. Optional ({@see \oihana\medias\controllers\traits\MediaPortraitTrait}).
      */

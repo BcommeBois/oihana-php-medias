@@ -107,6 +107,14 @@ $portraits->clear  ( '12' , 'lea' ) ;
 
 A person without a photo may have one elsewhere, at their identity provider for example : a class that follows the interface `MediaPortraitFallback` gives its address.
 
+**A record may show the photo of a person it is linked to.** For example, Paul has an account with a photo, and his record of colleague is stored elsewhere. The library does not know that the two go together : the application tells it, with a class that follows the interface `MediaPortraitOwners`.
+
+```php
+$portraits->show( $colleagues , $owners ) ; // each record gets the photo of its account
+```
+
+In a controller, these are two options of `MediaDocumentsController` : `MediaRelation::PORTRAITS` and `MediaRelation::PORTRAIT_OWNERS`. The photo is not copied : if Paul changes it, his record follows. A record without an account, or whose account has no photo, gets `null`.
+
 ## In the database
 
 A link is an edge, from the record to the media, with the name of the property and the position. A **unique** index on `[ _from , _to , property ]` prevents linking the same media twice.

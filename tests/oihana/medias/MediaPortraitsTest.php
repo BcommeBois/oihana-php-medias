@@ -307,6 +307,74 @@ final class MediaPortraitsTest extends PortraitTestCase
         $this->assertSame( [ 'contentUrl' => 'https://id.example.org/12' ] , $portraits->of( '12' ) , 'taken out, it lets the other one show' ) ;
     }
 
+    /**
+     * The records are read at once.
+     */
+    public function testARecordShowsThePhotoOfThePersonItIsLinkedTo() :void
+    {
+        $this->portraits->replace( '12' , $this->photo() ) ;
+        $this->portraits->replace( '501' , $this->photo( 'black' ) ) ;
+
+        $this->records->lists = [] ;
+
+        $owners  = new PortraitOwners( [ '501' => '12' , '502' => '12' , '503' => '13' ] ) ;
+        $records = [ (object) [ '_key' => '501' ] , [ '_key' => '502' ] , [ '_key' => '503' ] , [ '_key' => '504' ] , 'nobody' ] ;
+
+        $this->portraits->show( $records , $owners ) ;
+
+        $this->assertIsArray( $records ) ;
+
+        $images = array_map( static fn( mixed $record ) :mixed => ( (array) $record )[ 'image' ] ?? null , array_slice( $records , 0 , 4 ) ) ;
+
+        $this->assertIsArray( $images[ 0 ] ) ;
+        $this->assertSame( self::USERS . '/12/image' , $images[ 0 ][ 'contentUrl' ] ?? null , 'the address of the person, never of the record' ) ;
+        $this->assertSame( $images[ 0 ] , $images[ 1 ] ) ;
+        $this->assertNull( $images[ 2 ] , 'a person without a photo' ) ;
+        $this->assertNull( $images[ 3 ] , 'no person' ) ;
+        $this->assertIsArray( $records[ 3 ] ) ;
+        $this->assertArrayHasKey( 'image' , $records[ 3 ] , 'null, and told so' ) ;
+        $this->assertSame( 'nobody' , $records[ 4 ] ) ;
+
+        $this->assertSame( [ [ '501' , '502' , '503' , '504' ] ] , $owners->asked ) ;
+        $this->assertCount( 1 , $this->records->lists ) ;
+    }
+
+    /**
+     * The person of two records is looked for once.
+     */
+    public function testAPhotoFoundElsewhereIsShownInTheRecordToo() :void
+    {
+        $fallback = $this->createMock( MediaPortraitFallback::class ) ;
+
+        $fallback->expects( $this->once() )->method( 'addresses' )->with( [ '7' ] )->willReturn( [ '7' => 'https://id.example.org/7' ] ) ;
+
+        $portraits = new MediaPortraits( $this->attacher , $this->recorder() , $this->releaser() , $this->purger() , $this->records , $this->catalogues , $this->users , self::USERS , fallback : $fallback ) ;
+        $records   = [ [ '_key' => '501' ] , [ '_key' => '502' ] ] ;
+        $image     = [ 'contentUrl' => 'https://id.example.org/7' ] ;
+
+        $portraits->show( $records , new PortraitOwners( [ '501' => '7' , '502' => '7' ] ) ) ;
+
+        $this->assertSame( [ [ '_key' => '501' , 'image' => $image ] , [ '_key' => '502' , 'image' => $image ] ] , $records ) ;
+    }
+
+    public function testNoPhotoIsLookedForWhenNoRecordHasAPerson() :void
+    {
+        $fallback = $this->createMock( MediaPortraitFallback::class ) ;
+
+        $fallback->expects( $this->never() )->method( 'addresses' ) ;
+
+        $portraits = new MediaPortraits( $this->attacher , $this->recorder() , $this->releaser() , $this->purger() , $this->records , $this->catalogues , $this->users , self::USERS , fallback : $fallback ) ;
+        $owners    = new PortraitOwners( [] ) ;
+        $record    = [ '_key' => '501' ] ;
+        $nothing   = [] ;
+
+        $portraits->show( $record  , $owners ) ;
+        $portraits->show( $nothing , $owners ) ;
+
+        $this->assertSame( [ '_key' => '501' , 'image' => null ] , $record ) ;
+        $this->assertSame( [ [ '501' ] ] , $owners->asked , 'an empty list asks nothing' ) ;
+    }
+
     public function testNobodyIsLookedForWhenEveryPersonHasAPhoto() :void
     {
         $fallback = $this->createMock( MediaPortraitFallback::class ) ;

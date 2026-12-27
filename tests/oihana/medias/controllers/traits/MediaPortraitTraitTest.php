@@ -15,6 +15,7 @@ use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversTrait ;
 
+use tests\oihana\medias\PortraitOwners ;
 use tests\oihana\medias\PortraitTestCase ;
 
 /**
@@ -29,11 +30,12 @@ final class MediaPortraitTraitTest extends PortraitTestCase
     /**
      * Shows a value through a controller, and returns it.
      *
-     * @param mixed $portraits The option of the controller.
+     * @param mixed $portraits The option of what reads the photos.
+     * @param mixed $owners    The option of whose photo is shown.
      */
-    private function shown( mixed $result , ?string $path = null , mixed $portraits = null ) :mixed
+    private function shown( mixed $result , ?string $path = null , mixed $portraits = null , mixed $owners = null ) :mixed
     {
-        $controller = new class( [ MediaRelation::PORTRAITS => $portraits ?? $this->portraits ] )
+        $controller = new class( [ MediaRelation::PORTRAITS => $portraits ?? $this->portraits , MediaRelation::PORTRAIT_OWNERS => $owners ] )
         {
             use MediaPortraitTrait ;
 
@@ -81,6 +83,25 @@ final class MediaPortraitTraitTest extends PortraitTestCase
         {
             $this->assertSame( $result , $this->shown( $result , 'users.items' ) , 'no name is added on the way' ) ;
         }
+    }
+
+    public function testARecordGetsThePhotoOfThePersonItIsLinkedTo() :void
+    {
+        $this->portraits->replace( self::OTHER_USER , $this->photo() , self::USER ) ;
+
+        $shown = $this->shown( [ [ Schema::_KEY => '501' ] , [ Schema::_KEY => self::OTHER_USER ] ] , owners : new PortraitOwners( [ '501' => self::OTHER_USER ] ) ) ;
+
+        $this->assertIsArray( $shown ) ;
+        $this->assertNotNull( $shown[ 0 ][ Schema::IMAGE ] ?? null ) ;
+        $this->assertNull( $shown[ 1 ][ Schema::IMAGE ] ?? null , 'the key of a record is not the one of a person' ) ;
+    }
+
+    public function testTheOptionOfTheOwnersIsWhatTellsThem() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'it needs what tells whose photo' ) ;
+
+        $this->shown( null , owners : PortraitOwners::class . '\\unknown' ) ;
     }
 
     public function testTheOptionIsWhatReadsThePhotos() :void
