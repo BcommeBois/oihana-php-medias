@@ -1,0 +1,59 @@
+<?php
+
+namespace oihana\medias\helpers ;
+
+
+use oihana\medias\Catalogues ;
+use oihana\medias\enums\MediaProp ;
+
+use org\schema\constants\Schema ;
+use xyz\oihana\schema\medias\MediaCatalogue ;
+
+use function oihana\core\objects\setObjectValue ;
+
+/**
+ * Names the catalogue of the media served, in `inCatalogue` : its key, its name, its labels and its color.
+ *
+ * A media is read by its owner, its author, a contributor or through a share, without its catalogue : the key alone would
+ * tell him nothing. The names come from the register, no query is made ; a catalogue the register does not hold gives its
+ * key only. `catalogue` stays the key.
+ *
+ * ```php
+ * mediaInCatalogue( $catalogues , $media ) ;
+ * // $media->catalogue   : 'posters'
+ * // $media->inCatalogue : [ '_key' => 'posters' , 'name' => 'posters' , 'alternateName' => [ 'en' => 'Posters' ] , 'color' => '#AA3300' ]
+ * ```
+ *
+ * @param Catalogues $catalogues The register of the catalogues.
+ * @param mixed      $result     A record, a list of records, or anything else ; a record without `catalogue` is left as
+ *                               it is.
+ *
+ * @return void
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\medias\helpers
+ */
+function mediaInCatalogue( Catalogues $catalogues , mixed $result ) :void
+{
+    foreach ( is_array( $result ) ? $result : [ $result ] as $media )
+    {
+        $key = is_object( $media ) ? ( $media->{ MediaProp::CATALOGUE } ?? null ) : null ;
+
+        if ( !is_object( $media ) || !is_string( $key ) )
+        {
+            continue ;
+        }
+
+        $catalogue = $catalogues->get( $key ) ;
+
+        $shown = $catalogue === null ? [ Schema::_KEY => $key ] :
+        [
+            Schema::_KEY           => $key ,
+            Schema::NAME           => $catalogue->name ,
+            Schema::ALTERNATE_NAME => $catalogue->alternateName ,
+            MediaCatalogue::COLOR  => $catalogue->color ,
+        ] ;
+
+        setObjectValue( $media , MediaProp::IN_CATALOGUE , $shown ) ;
+    }
+}

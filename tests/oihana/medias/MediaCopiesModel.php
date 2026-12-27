@@ -1,0 +1,50 @@
+<?php
+
+namespace tests\oihana\medias ;
+
+use Generator ;
+
+use oihana\arango\enums\Arango ;
+use oihana\medias\enums\MediaProp ;
+use oihana\models\interfaces\StreamModel ;
+
+/**
+ * The model of the records, in memory, as the copies read it : the records that name a storage, one at a time, with
+ * the fields asked only.
+ */
+final class MediaCopiesModel implements StreamModel
+{
+    /**
+     * The records.
+     *
+     * @var list<array<string, mixed>>
+     */
+    public array $records = [] ;
+
+    /**
+     * The options of every stream asked.
+     *
+     * @var list<array<mixed>>
+     */
+    public array $streams = [] ;
+
+    /**
+     * @param array<mixed> $init
+     */
+    public function stream( array $init = [] ) :Generator
+    {
+        $this->streams[] = $init ;
+
+        $fields = array_filter( array_keys( (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ) , is_string( ... ) ) ;
+
+        foreach ( $this->records as $record )
+        {
+            if ( ( $record[ MediaProp::STORAGE ] ?? null ) === null )
+            {
+                continue ;
+            }
+
+            yield (object) array_intersect_key( $record , array_flip( $fields ) ) ;
+        }
+    }
+}

@@ -1,0 +1,183 @@
+{
+    "name" : "oihana/php-medias" ,
+    "type" : "library" ,
+    "description" : "Media library for a PHP REST API : catalogues, storages, folders, shares, public links, subtitles and media properties of any document. Part of the Oihana PHP ecosystem." ,
+    "keywords" : [
+        "php" ,
+        "media-library" ,
+        "file-sharing" ,
+        "thumbnails" ,
+        "upload" ,
+        "rest-api" ,
+        "arangodb" ,
+        "schema-org" ,
+        "oihana"
+    ] ,
+    "homepage" : "https://github.com/BcommeBois/oihana-php-medias" ,
+    "license" : "MPL-2.0" ,
+    "authors" : [
+        {
+            "name"     : "Marc Alcaraz" ,
+            "email"    : "marc@ooop.fr" ,
+            "homepage" : "https://www.ooop.fr" ,
+            "role"     : "Project Founder, Lead Developer."
+        }
+    ] ,
+    "support" : {
+        "email"  : "marc@ooop.fr" ,
+        "issues" : "https://github.com/BcommeBois/oihana-php-medias/issues" ,
+        "source" : "https://github.com/BcommeBois/oihana-php-medias"
+    } ,
+    "scripts" : {
+        "doc"         : "rm -rf docs && mkdir docs && cp -r .phpdoc/template/assets docs/assets && ./vendor/bin/phpdoc -c phpdoc.xml -v" ,
+        "test"        : "./vendor/bin/phpunit" ,
+        "coverage"    : "XDEBUG_MODE=coverage ./vendor/bin/phpunit --coverage-text --coverage-clover build/coverage/clover.xml --coverage-html build/coverage/html" ,
+        "coverage:md" : [
+            "@coverage" ,
+            "php tools/clover-to-markdown.php build/coverage/clover.xml build/coverage/COVERAGE.md"
+        ] ,
+        "phpstan"     : "./vendor/bin/phpstan analyse --memory-limit=2G"
+    } ,
+    "autoload" : {
+        "psr-4" : {
+            "oihana\\medias\\" : "src/oihana/medias"
+        } ,
+        "files" : [
+            "src/oihana/medias/helpers/mediaAccountJoins.php" ,
+            "src/oihana/medias/helpers/mediaAdditionalType.php" ,
+            "src/oihana/medias/helpers/mediaAdmissionCondition.php" ,
+            "src/oihana/medias/helpers/mediaArchiveName.php" ,
+            "src/oihana/medias/helpers/mediaArchivePaths.php" ,
+            "src/oihana/medias/helpers/mediaAssertSafeRecord.php" ,
+            "src/oihana/medias/helpers/mediaAssertSafeSvg.php" ,
+            "src/oihana/medias/helpers/mediaAssertStorageRoom.php" ,
+            "src/oihana/medias/helpers/mediaAutoPublication.php" ,
+            "src/oihana/medias/helpers/mediaBrokenLinkCondition.php" ,
+            "src/oihana/medias/helpers/mediaCatalogueCapability.php" ,
+            "src/oihana/medias/helpers/mediaClientIp.php" ,
+            "src/oihana/medias/helpers/mediaCompanionsExpression.php" ,
+            "src/oihana/medias/helpers/mediaContentDisposition.php" ,
+            "src/oihana/medias/helpers/mediaCopyName.php" ,
+            "src/oihana/medias/helpers/mediaCopyVersion.php" ,
+            "src/oihana/medias/helpers/mediaDocumentFields.php" ,
+            "src/oihana/medias/helpers/mediaExisting.php" ,
+            "src/oihana/medias/helpers/mediaFields.php" ,
+            "src/oihana/medias/helpers/mediaFileName.php" ,
+            "src/oihana/medias/helpers/mediaFilterOperator.php" ,
+            "src/oihana/medias/helpers/mediaFolderCondition.php" ,
+            "src/oihana/medias/helpers/mediaFolderFields.php" ,
+            "src/oihana/medias/helpers/mediaFolderJoins.php" ,
+            "src/oihana/medias/helpers/mediaFormat.php" ,
+            "src/oihana/medias/helpers/mediaFormatExpression.php" ,
+            "src/oihana/medias/helpers/mediaHasPixels.php" ,
+            "src/oihana/medias/helpers/mediaHolderConditions.php" ,
+            "src/oihana/medias/helpers/mediaInCatalogue.php" ,
+            "src/oihana/medias/helpers/mediaIsLabel.php" ,
+            "src/oihana/medias/helpers/mediaIsPublic.php" ,
+            "src/oihana/medias/helpers/mediaIsShown.php" ,
+            "src/oihana/medias/helpers/mediaKeptPhotoData.php" ,
+            "src/oihana/medias/helpers/mediaLargestSize.php" ,
+            "src/oihana/medias/helpers/mediaManageCapability.php" ,
+            "src/oihana/medias/helpers/mediaMimeType.php" ,
+            "src/oihana/medias/helpers/mediaPhotoFields.php" ,
+            "src/oihana/medias/helpers/mediaPicture.php" ,
+            "src/oihana/medias/helpers/mediaPropertyField.php" ,
+            "src/oihana/medias/helpers/mediaPropertyFields.php" ,
+            "src/oihana/medias/helpers/mediaPropertyIssues.php" ,
+            "src/oihana/medias/helpers/mediaPropertyRelation.php" ,
+            "src/oihana/medias/helpers/mediaPropertyTypeIssues.php" ,
+            "src/oihana/medias/helpers/mediaPublication.php" ,
+            "src/oihana/medias/helpers/mediaPublicationCondition.php" ,
+            "src/oihana/medias/helpers/mediaPublicationExpression.php" ,
+            "src/oihana/medias/helpers/mediaPublications.php" ,
+            "src/oihana/medias/helpers/mediaPublishCapability.php" ,
+            "src/oihana/medias/helpers/mediaPurgeDate.php" ,
+            "src/oihana/medias/helpers/mediaPurgeDateOf.php" ,
+            "src/oihana/medias/helpers/mediaReadSize.php" ,
+            "src/oihana/medias/helpers/mediaReadableCatalogues.php" ,
+            "src/oihana/medias/helpers/mediaRelationBinds.php" ,
+            "src/oihana/medias/helpers/mediaRelationFields.php" ,
+            "src/oihana/medias/helpers/mediaResponseBytes.php" ,
+            "src/oihana/medias/helpers/mediaRightsLeft.php" ,
+            "src/oihana/medias/helpers/mediaShareLinkStateCondition.php" ,
+            "src/oihana/medias/helpers/mediaShareLinkStateExpression.php" ,
+            "src/oihana/medias/helpers/mediaShortForm.php" ,
+            "src/oihana/medias/helpers/mediaSubtitleVersion.php" ,
+            "src/oihana/medias/helpers/mediaSubtitles.php" ,
+            "src/oihana/medias/helpers/mediaSubtitlesCondition.php" ,
+            "src/oihana/medias/helpers/mediaSvgThreats.php" ,
+            "src/oihana/medias/helpers/mediaTar.php" ,
+            "src/oihana/medias/helpers/mediaTextType.php" ,
+            "src/oihana/medias/helpers/mediaThumbnail.php" ,
+            "src/oihana/medias/helpers/mediaThumbnails.php" ,
+            "src/oihana/medias/helpers/mediaTrashCondition.php" ,
+            "src/oihana/medias/helpers/mediaTrashFields.php" ,
+            "src/oihana/medias/helpers/mediaTrashLabel.php" ,
+            "src/oihana/medias/helpers/mediaUnadmittedFormats.php" ,
+            "src/oihana/medias/helpers/mediaUnadmittedReasons.php" ,
+            "src/oihana/medias/helpers/mediaUploadCapability.php" ,
+            "src/oihana/medias/helpers/mediaValueCondition.php" ,
+            "src/oihana/medias/helpers/mediaZipEntry.php"
+        ]
+    } ,
+    "autoload-dev" : {
+        "psr-4" : {
+            "tests\\oihana\\medias\\" : "tests/oihana/medias"
+        }
+    } ,
+    "require" : {
+        "php"                    : ">=8.4" ,
+        "ext-intl"               : "*" ,
+        "ext-mbstring"           : "*" ,
+        "ext-memcached"          : "*" ,
+        "ext-posix"              : "*" ,
+        "ext-zip"                : "*" ,
+        "ext-zlib"               : "*" ,
+        "casbin/casbin"          : "^4.0" ,
+        "devium/toml"            : "^1.0" ,
+        "guzzlehttp/guzzle"      : "^7.10" ,
+        "php-di/php-di"          : "^7.0" ,
+        "psr/container"          : "^2.0" ,
+        "psr/http-message"       : "^2.0" ,
+        "psr/log"                : "^3.0" ,
+        "symfony/console"        : "^8.0" ,
+        "symfony/mailer"         : "^8.0" ,
+        "symfony/mime"           : "^8.0" ,
+        "oihana/php-arango"      : "dev-main" ,
+        "oihana/php-auth"        : "dev-main" ,
+        "oihana/php-commands"    : "dev-main" ,
+        "oihana/php-controllers" : "dev-main" ,
+        "oihana/php-core"        : "dev-main" ,
+        "oihana/php-enums"       : "dev-main" ,
+        "oihana/php-exceptions"  : "dev-main" ,
+        "oihana/php-files"       : "dev-main" ,
+        "oihana/php-http"        : "dev-main" ,
+        "oihana/php-masking"     : "dev-main" ,
+        "oihana/php-memcached"   : "dev-main" ,
+        "oihana/php-middleware"  : "dev-main" ,
+        "oihana/php-models"      : "dev-main" ,
+        "oihana/php-reflect"     : "dev-main" ,
+        "oihana/php-schema"      : "dev-main" ,
+        "oihana/php-signals"     : "dev-main" ,
+        "oihana/php-standards"   : "dev-main"
+    } ,
+    "require-dev" : {
+        "ext-imagick"        : "*" ,
+        "phpdocumentor/shim" : "^3.8" ,
+        "phpstan/phpstan"    : "^2.2" ,
+        "phpunit/phpunit"    : "^13.5" ,
+        "slim/psr7"          : "^1.9.0" ,
+        "slim/slim"          : "^4.16.2" ,
+        "twig/twig"          : "^3.11"
+    } ,
+    "suggest" : {
+        "ext-imagick" : "Required by MediaRecorder for a catalogue that takes images : it measures an image before anything decodes it."
+    } ,
+    "config" : {
+        "allow-plugins" : {
+            "phpdocumentor/shim" : true
+        }
+    } ,
+    "minimum-stability" : "dev" ,
+    "prefer-stable" : true
+}

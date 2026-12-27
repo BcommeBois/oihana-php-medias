@@ -1,0 +1,10 @@
+# PHPStan configuration — run with `composer phpstan`.
+#
+# The library is analysed at the strictest level (`max`), without a baseline : no finding is left aside.
+parameters:
+    level: max
+    paths:
+        - src
+        # The controllers that use the traits meant for an application : a trait is analysed only through a class.
+        - tests/oihana/medias/controllers/traits/PersonsController.php
+        - tests/oihana/medias/controllers/traits/PortraitController.php
