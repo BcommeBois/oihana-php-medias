@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias ;
 
+use Generator ;
 use Imagick ;
 use ImagickPixel ;
 use InvalidArgumentException ;
@@ -26,6 +27,7 @@ use oihana\medias\MediaCopiesRun ;
 use oihana\medias\MediaCopy ;
 use oihana\medias\MediaSize ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\StreamModel ;
 
 use org\schema\constants\Schema ;
 
@@ -471,6 +473,62 @@ final class MediaCopierTest extends TestCase
         $copier->prune( true ) ;
 
         $this->assertEqualsCanonicalizing( [ $expected->key , $fallback->key ] , $this->copyKeys() ) ;
+    }
+
+    public function testThePruneExpectsNoCopyOfACatalogueThatMakesNone() :void
+    {
+        $this->record( '1' , $plain = $this->storeImage( 600 , 800 ) , catalogue : 'plain' ) ;
+        $this->record( '2' , $gone  = $this->storeImage( 300 , 300 ) , catalogue : 'gone' ) ;
+        $this->record( '3' , $shown = $this->storeImage( 800 , 600 ) ) ;
+
+        $all = $this->copier( self::photos() , null , self::photos( key : 'plain' ) , self::photos( key : 'gone' ) ) ;
+
+        $kept  = $all->copy( self::photos() , 'disk' , $shown , ImageMimeType::JPEG , 'thumb' )->key ;
+        $stale =
+        [
+            $all->copy( self::photos( key : 'plain' ) , 'disk' , $plain , ImageMimeType::JPEG , 'thumb' )->key ,
+            $all->copy( self::photos( key : 'gone'  ) , 'disk' , $gone  , ImageMimeType::JPEG , 'thumb' )->key ,
+        ] ;
+
+        $found = $this->copier( self::photos() , null , self::photos( MediaCopies::NONE , key : 'plain' ) )->prune( true ) ;
+
+        $this->assertEqualsCanonicalizing( $stale , array_map( static fn( OrphanFile $copy ) :string => $copy->key , $found ) ) ;
+        $this->assertSame( [ $kept ] , $this->copyKeys() ) ;
+    }
+
+    public function testThePruneLeavesCopiesThatCannotBeListed() :void
+    {
+        mkdir( $this->directory . '/others' ) ;
+
+        $plain    = new PlainStorage( new DiskStorage( $this->directory . '/copies' ) ) ;
+        $storages = new Storages( [ 'cloud' => $this->originals , 'disk' => $this->originals ] , [ 'cloud' => $plain , 'disk' => new DiskStorage( $this->directory . '/others' ) ] ) ;
+        $photos   = new Catalogue( 'photos' , 'Photos' , [ 'image/*' ] , 10_000_000 , storage : 'cloud' , maxPixels : 40_000_000 , sizes : [ new MediaSize( 'thumb' , 50 ) ] ) ;
+        $copier   = new MediaCopier( new Catalogues( [ $photos ] ) , $storages , $this->model , $this->directory ) ;
+
+        $sha256 = $this->storeImage( 800 , 600 ) ;
+        $kept   = $copier->copy( $photos , 'cloud' , $sha256 , ImageMimeType::JPEG , 'thumb' )->key ;
+        $stale  = $copier->copy( $photos , 'disk'  , $sha256 , ImageMimeType::JPEG , 'thumb' )->key ;
+
+        $this->assertSame( [ [ 'disk' , $stale ] ] , array_map( static fn( OrphanFile $copy ) :array => [ $copy->storage , $copy->key ] , $copier->prune( true ) ) , 'the storage after it is searched' ) ;
+        $this->assertTrue( $plain->has( $kept ) ) ;
+    }
+
+    public function testARecordThatCannotBeReadIsLeftOutOfARun() :void
+    {
+        $this->record( '1' , $this->storeImage( 800 , 600 ) ) ;
+
+        $model = $this->createStub( StreamModel::class ) ;
+
+        $model->method( 'stream' )->willReturnCallback( function( array $init = [] ) :Generator
+        {
+            yield null ;
+            yield 'photos' ;
+            yield from $this->model->stream( $init ) ;
+        }) ;
+
+        $copier = new MediaCopier( new Catalogues( [ self::photos( MediaCopies::UPLOAD ) ] ) , new Storages( [ 'disk' => $this->originals ] , [ 'disk' => $this->copies ] ) , $model , $this->directory ) ;
+
+        $this->assertEquals( new MediaCopiesRun( made : 2 ) , $copier->makeAll() ) ;
     }
 
     public function testAMediaThatIsNotAnImageIsCopiedFromThePictureKeptWithIt() :void

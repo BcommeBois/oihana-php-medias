@@ -265,6 +265,46 @@ final class MediaReleaserTest extends TestCase
         $this->assertCount( 0 , $this->logged ) ;
     }
 
+    public function testAPropertyThatCannotBeReadKeepsItsMedia() :void
+    {
+        $model = new MediaPropertiesModel( null ) ;
+
+        $model->documents =
+        [
+            'visits.papers' => [ 'resource' => 'visits' , 'name' => 'papers' , 'catalogues' => 'posters'     , 'onRemove' => MediaOnRemove::PURGE ] ,
+            'visits.photos' => [ 'resource' => 'visits' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] , 'onRemove' => MediaOnRemove::TRASH ] ,
+        ] ;
+
+        $this->attacher->attach( $this->visits , '12' , 'papers' , '1' , own : true ) ;
+        $this->attacher->attach( $this->visits , '12' , 'photos' , '2' , own : true ) ;
+
+        $removed = $this->attacher->detachResource( $this->visits , '12' ) ;
+
+        $this->properties = new MediaProperties( $model , new MediaResources( [ $this->visits ] ) , self::catalogues() ) ;
+
+        $this->assertSame( [ 2 => MediaOnRemove::TRASH ] , $this->releaser()->release( $removed ) ) ;
+        $this->assertNotNull( $this->record( '1' , Schema::_KEY ) ) ;
+        $this->assertCount( 0 , $this->logged ) ;
+    }
+
+    /**
+     * Someone else erases the media between what is told of it and its leaving.
+     */
+    public function testAMediaErasedMeanwhileIsNotWritten() :void
+    {
+        $this->attacher->attach( $this->visits , '12' , 'photos' , '1' , own : true ) ;
+
+        $removed = $this->attacher->detachResource( $this->visits , '12' ) ;
+        $medias  = $this->createMockForIntersectionOfInterfaces( [ GetModel::class , UpdateModel::class ] ) ;
+
+        $medias->expects( $this->exactly( 2 ) )->method( 'get' )->willReturnOnConsecutiveCalls( (object) $this->medias->records[ 0 ] , null ) ;
+        $medias->expects( $this->never() )->method( 'update' ) ;
+
+        $this->releaser( $medias )->release( $removed ) ;
+
+        $this->assertCount( 0 , $this->logged ) ;
+    }
+
     /**
      * A resource is removed whatever becomes of its media : what fails is told to the logger, the others go on.
      */

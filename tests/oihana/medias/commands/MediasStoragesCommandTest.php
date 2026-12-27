@@ -7,6 +7,8 @@ use InvalidArgumentException ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
 use oihana\files\storage\DiskStorage ;
+use oihana\files\storage\Storage ;
+use oihana\files\storage\StorageInventory ;
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\commands\MediasStoragesCommand ;
@@ -20,8 +22,10 @@ use oihana\medias\Storages ;
 use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
+use Symfony\Component\Console\Command\LockableTrait ;
 use Symfony\Component\Console\Tester\CommandTester ;
 
 use tests\oihana\medias\controllers\ControllerContainer ;
@@ -159,6 +163,20 @@ final class MediasStoragesCommandTest extends TestCase
         $this->assertStringContainsString( $this->directory . '/files' , $display ) ;
     }
 
+    public function testListTellsWhyAStorageCannotBeReadAndShowsTheOthers() :void
+    {
+        $storages = $this->disk() ;
+
+        $this->model->documents[ 'archive' ] = [ Schema::_KEY => 'archive' , Schema::NAME => 'Archive' , MediaStorage::DRIVER => 'cloud' ] ;
+
+        $tester = $this->tester( $storages ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ 'action' => 'list' ] ) ) ;
+        $this->assertStringContainsString( 'archive : The storage "archive" names a driver it does not know : "cloud".' , self::display( $tester ) ) ;
+        $this->assertMatchesRegularExpression( '/ archive +Archive +unreadable /' , $tester->getDisplay() ) ;
+        $this->assertMatchesRegularExpression( '/ disk .* active /' , $tester->getDisplay() ) ;
+    }
+
     public function testCreatesAStorageAndItsDirectoriesAndLeavesItsTrace() :void
     {
         $storages = $this->storages() ;
@@ -205,6 +223,78 @@ final class MediasStoragesCommandTest extends TestCase
         $this->assertDirectoryExists( $root ) ;
         $this->assertStringContainsString( 'its owner left' , $tester->getDisplay() ) ;
         $this->assertArrayHasKey( 'disk' , $this->model->documents ) ;
+    }
+
+    /**
+     * A directory mounted from elsewhere, whose mode cannot change : PHP reads it by a wrapper that has no `chmod()`.
+     */
+    public function testAModeThatCannotBeGivenLeavesTheDirectoryAsItIs() :void
+    {
+        $mount = new class
+        {
+            /**
+             * The context PHP gives to a wrapper.
+             *
+             * @var resource|null
+             */
+            public mixed $context = null ;
+
+            /**
+             * The directories made.
+             *
+             * @var array<string, true>
+             */
+            public static array $made = [] ;
+
+            public function mkdir( string $path , int $mode , int $options ) :bool
+            {
+                return self::$made[ $path ] = true ;
+            }
+
+            /**
+             * @return array<string, int>|false
+             */
+            public function url_stat( string $path , int $flags ) :array|false
+            {
+                return isset( self::$made[ $path ] ) ? [ 'mode' => 0040777 ] : false ;
+            }
+        } ;
+
+        $scheme = 'mount-' . bin2hex( random_bytes( 6 ) ) ;
+        $root   = $scheme . '://files' ;
+
+        stream_wrapper_register( $scheme , $mount::class ) ;
+
+        try
+        {
+            $tester = $this->tester( null , [ MediasStoragesCommand::CHMOD => '2750' ] ) ;
+
+            $this->assertSame( 0 , $tester->execute( [ 'action' => 'create' , 'key' => 'disk' , '--driver' => MediaStorageDriver::DISK , '--root' => [ $root ] ] ) , $tester->getDisplay() ) ;
+        }
+        finally
+        {
+            stream_wrapper_unregister( $scheme ) ;
+        }
+
+        $this->assertStringContainsString( sprintf( 'The directory %s is made, its mode left : 2750 cannot be given.' , $root ) , self::display( $tester ) ) ;
+        $this->assertSame( $root , $this->model->documents[ 'disk' ][ MediaStorage::ROOT ] ) ;
+    }
+
+    public function testTheModeIsANumberToo() :void
+    {
+        $root   = $this->directory . '/archive' ;
+        $tester = $this->tester( null , [ MediasStoragesCommand::CHMOD => 0710 ] ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ 'action' => 'create' , 'key' => 'archive' , '--driver' => MediaStorageDriver::DISK , '--root' => [ $root ] ] ) , $tester->getDisplay() ) ;
+        $this->assertSame( 0710 , fileperms( $root ) & 07777 ) ;
+    }
+
+    /**
+     * What a command displays, on one line.
+     */
+    private static function display( CommandTester $tester ) :string
+    {
+        return (string) preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ;
     }
 
     public function testAStorageThatCannotBeMadeEndsOnAFailure() :void
@@ -285,6 +375,30 @@ final class MediasStoragesCommandTest extends TestCase
         $this->assertTrue( $this->model->documents[ 'disk' ][ Schema::ACTIVE ] ) ;
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function actions() :array
+    {
+        return
+        [
+            'archive' => [ 'archive' ] ,
+            'destroy' => [ 'destroy' ] ,
+            'restore' => [ 'restore' ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'actions' )]
+    public function testAnActionOnAStorageThatIsNotThereFails( string $action ) :void
+    {
+        $tester = $this->tester( $this->disk() ) ;
+
+        $this->assertSame( 1 , $tester->execute( [ 'action' => $action , 'key' => 'archive' , '--yes' => true ] ) ) ;
+        $this->assertStringContainsString( 'No storage has the key "archive".' , self::display( $tester ) ) ;
+        $this->assertSame( [ 'disk' ] , array_keys( $this->model->documents ) ) ;
+        $this->assertSame( [] , $this->traces ) ;
+    }
+
     public function testDestroyingAStorageAsksForItsKeyAgain() :void
     {
         $storages = $this->disk() ;
@@ -340,6 +454,30 @@ final class MediasStoragesCommandTest extends TestCase
         $this->assertSame( 0 , $tester->execute( [ 'action' => 'destroy' , 'key' => 'disk' , '--yes' => true , '--remove-dirs' => true ] ) ) ;
         $this->assertDirectoryExists( $this->directory . '/files' , 'the storage copies lives in it' ) ;
         $this->assertStringContainsString( 'another storage uses' , $tester->getDisplay() ) ;
+    }
+
+    public function testADirectoryThatCannotBeRemovedIsKept() :void
+    {
+        $storages = $this->disk() ;
+        $root     = $this->directory . '/files' ;
+        $tester   = $this->tester( $storages ) ;
+
+        file_put_contents( $root . '/poster.txt' , 'poster' ) ;
+        chmod( $root , 0500 ) ;
+
+        try
+        {
+            $this->assertSame( 0 , $tester->execute( [ 'action' => 'destroy' , 'key' => 'disk' , '--yes' => true , '--remove-dirs' => true ] ) ) ;
+        }
+        finally
+        {
+            chmod( $root , 0700 ) ;
+        }
+
+        $this->assertStringContainsString( $root . 'iskept:' , (string) preg_replace( '/\s+/' , '' , $tester->getDisplay() ) , 'whatever the lines a long path is cut in' ) ;
+        $this->assertStringNotContainsString( 'is removed' , $tester->getDisplay() ) ;
+        $this->assertFileExists( $root . '/poster.txt' ) ;
+        $this->assertArrayNotHasKey( 'disk' , $this->model->documents , 'the storage is destroyed all the same' ) ;
     }
 
     public function testTheExportIsPrintedOrWrittenThenImportedBack() :void
@@ -433,6 +571,35 @@ final class MediasStoragesCommandTest extends TestCase
     }
 
     /**
+     * @return array<string, array{string, string, string}>
+     */
+    public static function files() :array
+    {
+        return
+        [
+            'a seed without the storages'          => [ 'seed.toml'     , "[medias]\nminFreeBytes = 1000\n"     , 'holds no [[medias.storages]] blocks.' ] ,
+            'a seed whose blocks are a table'      => [ 'seed.toml'     , "[medias.storages]\nkey = \"disk\"\n" , 'holds no [[medias.storages]] blocks.' ] ,
+            'a seed with a storage that is a text' => [ 'seed.toml'     , "[medias]\nstorages = [ \"disk\" ]\n" , 'The storage n° 1 must be a table.' ] ,
+            'a JSON that is one storage'           => [ 'storages.json' , '{ "_key" : "disk" }'                 , 'must hold a list of storages.' ] ,
+            'a JSON that is a text'                => [ 'storages.json' , '"disk"'                              , 'must hold a list of storages.' ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'files' )]
+    public function testTheImportRefusesAFileThatHoldsNoListOfStorages( string $name , string $content , string $why ) :void
+    {
+        $file = $this->directory . '/' . $name ;
+
+        file_put_contents( $file , $content ) ;
+
+        $tester = $this->tester() ;
+
+        $this->assertSame( 1 , $tester->execute( [ 'action' => 'import' , 'key' => $file , '--yes' => true ] ) ) ;
+        $this->assertStringContainsString( $why , self::display( $tester ) ) ;
+        $this->assertSame( [] , $this->model->documents ) ;
+    }
+
+    /**
      * A move of the files of `disk` to `archive`, two disks of the test directory, and a record of `posters` in `disk`.
      *
      * @return array{ 0: MediaStorageMover , 1: MediaStorageMoverModel , 2: RoomStorage , 3: string }
@@ -511,6 +678,120 @@ final class MediasStoragesCommandTest extends TestCase
         $this->assertSame( 1 , $this->traces[ 0 ][ Schema::RESULT ]->changed ) ;
     }
 
+    public function testMoveTellsTheFilesThatAreMissingAndMovesTheOthers() :void
+    {
+        [ $mover , $model , $target , $sha256 ] = $this->mover() ;
+
+        $lost = hash( 'sha256' , 'lost' ) ;
+
+        $model->records[ 'p2' ] = [ ...$model->records[ 'p1' ] , Schema::SHA256 => $lost ] ;
+
+        $init   = [ MediasStoragesCommand::MOVER => $mover , MediasStoragesCommand::LOCK_SCOPE => $this->directory ] ;
+        $tester = $this->tester( init : $init ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ 'action' => 'move' , 'key' => 'disk' , '--to' => 'archive' ] ) ) ;
+        $this->assertStringContainsString( '1 files are missing from "disk" : their records do not move.' , self::display( $tester ) ) ;
+        $this->assertStringContainsString( ' * ' . $lost , $tester->getDisplay() ) ;
+
+        $tester = $this->tester( init : $init ) ;
+
+        $this->assertSame( 1 , $tester->execute( [ 'action' => 'move' , 'key' => 'disk' , '--to' => 'archive' , '--yes' => true ] ) ) ;
+        $this->assertStringContainsString( ' * ' . $lost . ' : the source does not hold it.' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '1 files moved, 1 records now name "archive"' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '1 files did not move : their records still name "disk".' , self::display( $tester ) ) ;
+        $this->assertStringNotContainsString( '[OK]' , $tester->getDisplay() ) ;
+        $this->assertTrue( $target->has( $sha256 ) ) ;
+        $this->assertSame( [ 'archive' , 'disk' ] , array_column( $model->records , MediaProp::STORAGE ) ) ;
+        $this->assertCount( 1 , $this->traces ) ;
+    }
+
+    public function testMoveTellsTheFilesTheTargetHoldsAndThoseOtherRecordsKeep() :void
+    {
+        [ $mover , $model , $target , $sha256 ] = $this->mover() ;
+
+        $target->put( $sha256 , $this->directory . '/poster.tmp' ) ;
+
+        $model->records[ 'n1' ] = [ ...$model->records[ 'p1' ] , MediaProp::CATALOGUE => 'notes' ] ;
+
+        $tester = $this->tester( init : [ MediasStoragesCommand::MOVER => $mover ] ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ 'action' => 'move' , 'key' => 'disk' , '--to' => 'archive' , '--catalogue' => [ 'posters' ] ] ) ) ;
+        $this->assertStringContainsString( '1 files are in "archive" already : they are not copied again.' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '1 files are held by records that do not move too : copied, they stay in "disk".' , $tester->getDisplay() ) ;
+    }
+
+    /**
+     * The target fills up between the count and the copy : other files enter it.
+     */
+    public function testMoveStopsWhenTheTargetHasNoMoreRoom() :void
+    {
+        [ , $model , , $sha256 ] = $this->mover() ;
+
+        $target = $this->createStubForIntersectionOfInterfaces( [ Storage::class , StorageInventory::class ] ) ;
+
+        $target->method( 'has' )->willReturn( false ) ;
+        $target->method( 'freeBytes' )->willReturn( 1000 , 1000 , 101 ) ;
+
+        $source = new DiskStorage( $this->directory . '/files' ) ;
+        $mover  = new MediaStorageMover
+        (
+            new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 100 , storage : 'archive' ) ] ) ,
+            new Storages( storages : [ 'disk' => $source , 'archive' => $target ] , minFreeBytes : [ 'archive' => 100 ] ) ,
+            $model
+        ) ;
+
+        $tester = $this->tester( init : [ MediasStoragesCommand::MOVER => $mover , MediasStoragesCommand::LOCK_SCOPE => $this->directory ] ) ;
+
+        $this->assertSame( 1 , $tester->execute( [ 'action' => 'move' , 'key' => 'disk' , '--to' => 'archive' , '--yes' => true ] ) ) ;
+        $this->assertStringContainsString( 'The move stopped : "archive" has no more room, its guard kept.' , self::display( $tester ) ) ;
+        $this->assertStringNotContainsString( 'command:medias:copies' , $tester->getDisplay() ) ;
+        $this->assertSame( 'disk' , $model->records[ 'p1' ][ MediaProp::STORAGE ] ) ;
+        $this->assertTrue( $source->has( $sha256 ) ) ;
+        $this->assertCount( 1 , $this->traces ) ;
+    }
+
+    public function testMoveWaitsForTheOneThatRuns() :void
+    {
+        [ $mover , $model ] = $this->mover() ;
+
+        $other = new class
+        {
+            use LockableTrait ;
+
+            public function begin( string $name ) :bool
+            {
+                return $this->lock( $name ) ;
+            }
+
+            public function end() :void
+            {
+                $this->release() ;
+            }
+        } ;
+
+        $init   = [ MediasStoragesCommand::MOVER => $mover , MediasStoragesCommand::LOCK_SCOPE => $this->directory ] ;
+        $input  = [ 'action' => 'move' , 'key' => 'disk' , '--to' => 'archive' , '--yes' => true ] ;
+        $tester = $this->tester( init : $init ) ;
+
+        $this->assertTrue( $other->begin( $this->directory . ':' . MediasStoragesCommand::LOCK ) ) ;
+
+        try
+        {
+            $this->assertSame( 1 , $tester->execute( $input ) ) ;
+        }
+        finally
+        {
+            $other->end() ;
+        }
+
+        $this->assertStringContainsString( 'Another move of files runs on this instance : run it again once it is done.' , self::display( $tester ) ) ;
+        $this->assertSame( 'disk' , $model->records[ 'p1' ][ MediaProp::STORAGE ] ) ;
+        $this->assertSame( [] , $this->traces ) ;
+
+        $this->assertSame( 0 , $this->tester( init : $init )->execute( $input ) , 'the other one is done' ) ;
+        $this->assertSame( 'archive' , $model->records[ 'p1' ][ MediaProp::STORAGE ] ) ;
+    }
+
     public function testMoveWarnsOfACatalogueThatStillSendsToTheSource() :void
     {
         [ $mover , $model ] = $this->mover( 'disk' ) ;
@@ -573,6 +854,14 @@ final class MediasStoragesCommandTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         $this->tester( null , [ MediasStoragesCommand::CHMOD => 'rwx' ] ) ;
+    }
+
+    public function testTheOwnerIsAText() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'The chown of the media library is a text : user:group.' ) ;
+
+        $this->tester( null , [ MediasStoragesCommand::CHOWN => [ 'oihana' , 'www-data' ] ] ) ;
     }
 
     /**

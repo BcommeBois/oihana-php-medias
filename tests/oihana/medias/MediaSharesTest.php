@@ -14,10 +14,17 @@ use oihana\medias\MediaCatalogues ;
 use oihana\medias\MediaShareGrant ;
 use oihana\medias\MediaShares ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\DeleteModel ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\MockObject\MockObject ;
 use PHPUnit\Framework\TestCase ;
 
 use xyz\oihana\schema\medias\MediaCatalogue ;
@@ -117,19 +124,27 @@ final class MediaSharesTest extends TestCase
     /**
      * The shares, on the clock of the test.
      */
-    private function shares( ?int $internalExpires = null ) :MediaShares
+    private function shares( ?int $internalExpires = null , ( CountModel&DeleteModel&GetModel&InsertModel&ListModel&UpdateModel )|null $edges = null ) :MediaShares
     {
         $memberships = new MediaShareEndsModel( edges : [ [ '_from' => 'users/4711' , '_to' => 'roles/sellers' ] ] ) ;
 
         return new MediaShares
         (
-            $this->edges ,
+            $edges ?? $this->edges ,
             [ 'folder' => $this->folders , 'media' => $this->medias , 'user' => $this->users , 'role' => $this->roles ] ,
             [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
             $memberships ,
             static fn() :string => self::NOW ,
             $internalExpires
         ) ;
+    }
+
+    /**
+     * A model of the edges whose calls are expected.
+     */
+    private function model() :CountModel&DeleteModel&GetModel&InsertModel&ListModel&MockObject&UpdateModel
+    {
+        return $this->createMockForIntersectionOfInterfaces( [ CountModel::class , DeleteModel::class , GetModel::class , InsertModel::class , ListModel::class , UpdateModel::class ] ) ;
     }
 
     public function testEveryTypeOfEndNeedsItsModelAndItsCollection() :void
@@ -179,6 +194,29 @@ final class MediaSharesTest extends TestCase
 
         $this->assertSame( $first->_key , $refusal->share , 'it names the share already there' ) ;
         $this->assertCount( 1 , $this->edges->edges ) ;
+    }
+
+    public function testAUserIsNoObjectOfAShare() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'The type "user" is not one of an object of a share.' ) ;
+
+        $this->shares()->object( 'user' , '4711' ) ;
+    }
+
+    public function testAUserIsReadByHisKey() :void
+    {
+        $this->assertSame( 'paul@example.org' , $this->shares()->user( '4711' )->email ?? null ) ;
+        $this->assertNull( $this->shares()->user( '9999' ) ) ;
+    }
+
+    public function testAnEmptyKeyIsNeverAskedToTheBase() :void
+    {
+        $this->folders->documents[ '' ] = [ 'name' => 'Nameless' ] ;
+        $this->users->documents  [ '' ] = [ 'givenName' => 'Nobody' ] ;
+
+        $this->assertNull( $this->shares()->object( 'folder' , '' ) ) ;
+        $this->assertNull( $this->shares()->user( '' ) ) ;
     }
 
     public function testTheRecipientIsAKnownUserNotDisabledNotTheAuthorOrARole() :void
@@ -348,6 +386,53 @@ final class MediaSharesTest extends TestCase
         $this->assertSame( [] , $shares->grants( '4713' )->folders() ) ;
     }
 
+    public function testAShareWhoseObjectCannotBeReadGivesNoRight() :void
+    {
+        $shares = $this->shares() ;
+
+        $this->edges->edges[ '8001' ] = [ '_key' => '8001' , '_from' => 'places/200' , '_to' => 'users/4711' , 'role' => 'manage' ] ;
+        $this->edges->edges[ '8002' ] = [ '_key' => '8002' , '_from' => '200'        , '_to' => 'users/4711' , 'role' => 'manage' ] ;
+
+        $this->shareDecks( $shares , 'user' , '4711' ) ;
+
+        $rights = $shares->grants( '4711' ) ;
+
+        $this->assertSame( [ '200' ] , $rights->folders() ) ;
+        $this->assertSame( [] , $rights->media() ) ;
+        $this->assertCount( 1 , $rights->covering( 'folder' , '200' ) ) ;
+    }
+
+    public function testTheManagersOfAFolderAreTheActiveUsersWhoseShareStillHolds() :void
+    {
+        $shares = $this->shares() ;
+
+        $toPaul = $this->shareDecks( $shares , 'user' , '4711' , [ 'role' => 'manage' ] ) ;
+        $toZoe  = $this->shareDecks( $shares , 'user' , '4713' , [ 'role' => 'manage' ] ) ;
+
+        $this->shareDecks( $shares , 'role' , 'sellers' , [ 'role' => 'manage' ] ) ;
+
+        $managers = static fn() :array => array_map( static fn( array $list ) :array => array_column( $list , '_key' ) , $shares->managers( [ '200' , '201' ] ) ) ;
+
+        $this->assertSame( [ 200 => [ $toPaul->_key , $toZoe->_key ] ] , $managers() , 'neither a role, nor a folder nobody manages' ) ;
+
+        $this->users->documents[ '4711' ][ 'status' ] = 'disabled' ;
+
+        $this->assertSame( [ 200 => [ $toZoe->_key ] ] , $managers() , 'a user disabled since' ) ;
+
+        $this->edges->edges[ $toZoe->_key ][ 'expires' ] = '2027-01-11T08:00:00Z' ;
+
+        $this->assertSame( [] , $managers() , 'a share that ended' ) ;
+    }
+
+    public function testNoFolderAsksForNoManager() :void
+    {
+        $edges = $this->model() ;
+
+        $edges->expects( $this->never() )->method( 'list' ) ;
+
+        $this->assertSame( [] , $this->shares( edges : $edges )->managers( [] ) ) ;
+    }
+
     public function testTheSharesEndedLongerThanTheyAreKeptArePurged() :void
     {
         $shares = $this->shares() ;
@@ -383,6 +468,15 @@ final class MediaSharesTest extends TestCase
         $this->assertSame( 0 , $shares->remove( [] ) ) ;
     }
 
+    public function testAShareRemovedAndGivenAloneCountsForOne() :void
+    {
+        $edges = $this->model() ;
+
+        $edges->expects( $this->once() )->method( 'delete' )->willReturn( (object) [ '_key' => '9000' , 'role' => 'view' ] ) ;
+
+        $this->assertSame( 1 , $this->shares( edges : $edges )->remove( [ '9000' ] ) ) ;
+    }
+
     public function testAShareIsServedWithItsEndsNamed() :void
     {
         $shares = $this->shares() ;
@@ -403,6 +497,14 @@ final class MediaSharesTest extends TestCase
         $this->assertSame( [ 'additionalType' => 'media' , '_key' => '100042' , 'name' => 'deck.jpg' ] , $sellers[ 'object' ] ) ;
         $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => null , 'color' => null ] , $sellers[ 'recipient' ] ) ;
         $this->assertSame( [ '_key' => 'posters' ] , $sellers[ 'catalogue' ] , 'without the register of the catalogues : its key only' ) ;
+    }
+
+    public function testAShareWithoutItsEndsIsServedWithoutTheirNames() :void
+    {
+        $served = $this->shares()->present( [ (object) [ '_key' => '9000' , 'role' => 'view' ] ] ) ;
+
+        $this->assertCount( 1 , $served ) ;
+        $this->assertSame( [ '9000' , 'view' , null , null , null ] , array_map( static fn( string $field ) :mixed => $served[ 0 ][ $field ] , [ '_key' , 'role' , 'object' , 'recipient' , 'catalogue' ] ) ) ;
     }
 
     public function testAFolderSharedIsServedWithItsColor() :void

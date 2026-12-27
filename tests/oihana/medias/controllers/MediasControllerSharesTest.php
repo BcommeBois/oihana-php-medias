@@ -3,6 +3,7 @@
 namespace tests\oihana\medias\controllers ;
 
 use ReflectionClass ;
+use ReflectionMethod ;
 use ReflectionProperty ;
 use stdClass ;
 
@@ -15,8 +16,10 @@ use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\controllers\MediasController ;
 use oihana\medias\enums\MediaCompanionRole ;
+use oihana\medias\enums\MediaFolderCan ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaQuery ;
+use oihana\medias\enums\MediaShareObject ;
 use oihana\medias\MediaCompanion ;
 use oihana\medias\MediaCopier ;
 use oihana\medias\MediaLinks ;
@@ -551,5 +554,43 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
         $this->assertSame( 200 , $this->read( $key , size : 'medium' )->getStatusCode() ) ;
 
         $this->assertSame( [ [ 'fileRead' , $key ] ] , array_map( static fn( array $line ) :array => [ $line[ 'additionalType' ] ?? null , $line[ 'media' ] ?? null ] , array_values( $this->journal->lines ) ) ) ;
+    }
+
+    /**
+     * A media without an owner is not the one of who has no account : without one, nothing is read but through the catalogue.
+     */
+    public function testAMediaWithoutAnOwnerIsNotTheOneOfACallerWithoutAnAccount() :void
+    {
+        $media    = (object) [ Schema::_KEY => '1' , MediaProp::CATALOGUE => 'posters' , Schema::OWNER => null , Schema::AUTHOR => null ] ;
+        $request  = $this->request( 'GET' , '/medias/1' , null ) ;
+        $journals = new ReflectionMethod( MediasController::class , 'readJournaled' ) ;
+
+        $this->assertTrue ( $journals->invoke( $this->sharing() , $request , $media ) ) ;
+        $this->assertFalse( $journals->invoke( $this->sharing() , $this->request( 'GET' , '/medias/1' ) , (object) [ ...(array) $media , Schema::OWNER => self::USER ] ) , 'the owner reads his own' ) ;
+    }
+
+    // ------------------------------------------------------------------ the folders
+
+    /**
+     * A controller that does not hold the share links takes no file by them, whatever the catalogue lets.
+     */
+    public function testWithoutTheLinksNoFolderTakesFilesByALink() :void
+    {
+        $this->catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( [ 'link' ] , deposit : true ) ) ] ) ;
+
+        $folder = (object) [ Schema::_KEY => '20' , MediaProp::CATALOGUE => 'posters' ] ;
+
+        new ReflectionMethod( MediasController::class , 'addCan' )->invoke
+        (
+            $this->sharing( [ 'catalogue.posters' , 'manage.posters' , 'upload.posters' ] ) ,
+            $this->request( 'GET' , '/medias/folders/20' ) ,
+            $folder ,
+            MediaShareObject::FOLDER
+        ) ;
+
+        $can = (array) ( $folder->can ?? [] ) ;
+
+        $this->assertSame( [ true  , true  ] , [ $can[ MediaFolderCan::UPLOAD   ] ?? null , $can[ MediaFolderCan::SHARE_LINK    ] ?? null ] ) ;
+        $this->assertSame( [ false , false ] , [ $can[ MediaFolderCan::DEPOSITS ] ?? null , $can[ MediaFolderCan::SHARE_DEPOSIT ] ?? null ] ) ;
     }
 }

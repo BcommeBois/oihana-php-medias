@@ -16,6 +16,9 @@ use oihana\medias\embeds\MediaEmbeds ;
 use oihana\medias\embeds\Vimeo ;
 use oihana\medias\embeds\YouTube ;
 use oihana\medias\enums\MediaConfig ;
+use oihana\medias\enums\MediaCopies ;
+use oihana\medias\enums\MediaPhotoData ;
+use oihana\medias\enums\MediaPhotoRule ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaPropertyField ;
 use oihana\medias\enums\MediaRejection ;
@@ -32,10 +35,15 @@ use oihana\medias\MediaResources ;
 use oihana\medias\MediaTypes ;
 use oihana\medias\Storages ;
 use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateManyModel ;
+use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\MockObject\Stub ;
 use PHPUnit\Framework\TestCase ;
 
@@ -298,6 +306,18 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertSame( 1 , $this->command( [ 'action' => 'grant' , 'key' => 'notes' ] )->getStatusCode() ) ;
     }
 
+    public function testGrantGivesNoRightOfACatalogueThatCannotBeRead() :void
+    {
+        $this->model->documents[ 'broken' ] = self::broken() ;
+
+        $tester = $this->command( [ 'action' => 'grant' , 'key' => 'broken' ] ) ;
+
+        $this->assertSame( 1 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'The catalogue "broken" cannot be read : its rights are not given.' , self::display( $tester ) ) ;
+        $this->assertSame( [] , $this->permissions->documents ) ;
+        $this->assertSame( [] , $this->traces ) ;
+    }
+
     public function testACatalogueMadePublicReceivesTheCapabilityToPublishOnly() :void
     {
         $this->posters() ;
@@ -331,6 +351,28 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertStringContainsString( 'the capability that publishes is given to none' , $tester->getDisplay() ) ;
         $this->assertSame( [ 'medias:publish.posters' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) , 'neither read, nor sent, nor managed : given back by none' ) ;
         $this->assertSame( [] , $this->roleEdges ) ;
+    }
+
+    /**
+     * Another administrator destroys the catalogue while it is made public : the base has nothing left to write.
+     */
+    public function testACatalogueThatGoesWhileItIsMadePublicReceivesNoCapability() :void
+    {
+        $this->posters() ;
+
+        $model = $this->createStubForIntersectionOfInterfaces( [ GetModel::class , InsertModel::class , ListModel::class , UpdateManyModel::class , UpdateModel::class ] ) ;
+
+        $model->method( 'get' )->willReturnCallback( $this->model->get( ... ) ) ;
+        $model->method( 'update' )->willReturn( null ) ;
+
+        $this->catalogues = new MediaCatalogues( $model , $this->records , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) ) ;
+
+        $tester = $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--public' => 'true' ] ) ;
+
+        $this->assertSame( 1 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'The catalogue "posters" cannot be read : the capability that publishes is not given.' , self::display( $tester ) ) ;
+        $this->assertSame( [] , $this->permissions->documents ) ;
+        $this->assertNotContains( 'medias.catalogues.rights.publish' , array_column( $this->traces , 'event' ) ) ;
     }
 
     public function testACatalogueMadeNotPublicLosesTheCapabilityToPublish() :void
@@ -416,6 +458,91 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::CAPTURES ] ) ;
     }
 
+    public function testChangeReadsALabelInOneTextAndEmptiesIt() :void
+    {
+        $this->posters() ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--alternate-name' => [ 'Affiches' ] ] )->getStatusCode() ) ;
+        $this->assertSame( 'Affiches' , $this->model->documents[ 'posters' ][ Schema::ALTERNATE_NAME ] ) ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--alternate-name' => [ '' ] ] )->getStatusCode() ) ;
+        $this->assertNull( $this->model->documents[ 'posters' ][ Schema::ALTERNATE_NAME ] ) ;
+    }
+
+    public function testChangeReadsWhatIsKeptOfThePhotos() :void
+    {
+        $this->posters() ;
+
+        $rules = [ MediaPhotoData::AUTHOR => MediaPhotoRule::DROP , MediaPhotoData::LOCATION => MediaPhotoRule::KEEP ] ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--photo-data' => [ 'author=drop' , 'location=keep' ] ] )->getStatusCode() ) ;
+        $this->assertSame( $rules , $this->model->documents[ 'posters' ][ MediaCatalogue::PHOTO_DATA ] ) ;
+
+        foreach ( [ 'author' , '=drop' ] as $value )
+        {
+            $tester = $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--photo-data' => [ $value ] ] ) ;
+
+            $this->assertSame( 1 , $tester->getStatusCode() ) ;
+            $this->assertStringContainsString( sprintf( 'The option --photo-data is <name>=<value> here, "%s" given.' , $value ) , self::display( $tester ) ) ;
+        }
+
+        $this->assertSame( $rules , $this->model->documents[ 'posters' ][ MediaCatalogue::PHOTO_DATA ] , 'a value refused changes nothing' ) ;
+    }
+
+    public function testChangeEmptiesTheSizesOfTheCopies() :void
+    {
+        $this->posters() ;
+
+        $tester = $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--size' => [ '' ] , '--copies' => MediaCopies::NONE ] ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() , $tester->getDisplay() ) ;
+        $this->assertSame( [] , $this->model->documents[ 'posters' ][ MediaCatalogue::SIZES ] ?? [] ) ;
+        $this->assertSame( MediaCopies::NONE , $this->model->documents[ 'posters' ][ MediaCatalogue::COPIES ] ) ;
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>}>
+     */
+    public static function actions() :array
+    {
+        return
+        [
+            'archive' => [ [ 'action' => 'archive' ] ] ,
+            'destroy' => [ [ 'action' => 'destroy' ] ] ,
+            'protect' => [ [ 'action' => 'protect' , 'value' => 'true' ] ] ,
+            'restore' => [ [ 'action' => 'restore' ] ] ,
+            'system'  => [ [ 'action' => 'system' , 'value' => 'true' ] ] ,
+            'trash'   => [ [ 'action' => 'trash' , '--yes' => true ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    #[DataProvider( 'actions' )]
+    public function testAnActionOnACatalogueThatIsNotThereFails( array $input ) :void
+    {
+        $this->notes() ;
+
+        $tester = $this->command( [ ...$input , 'key' => 'flyers' ] , [ 'flyers' ] , init : $this->destroying() ) ;
+
+        $this->assertSame( 1 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'No catalogue has the key "flyers".' , self::display( $tester ) ) ;
+        $this->assertSame( [ 'notes' ] , array_keys( $this->model->documents ) ) ;
+        $this->assertSame( [] , $this->traces ) ;
+    }
+
+    public function testWithoutTheJournalTheChangeIsDoneAllTheSame() :void
+    {
+        $this->posters() ;
+
+        $tester = $this->command( [ 'action' => 'archive' , 'key' => 'posters' ] , init : [ MediasCataloguesCommand::AUDIT_LOGS_MODEL => null ] ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() , $tester->getDisplay() ) ;
+        $this->assertFalse( $this->model->documents[ 'posters' ][ Schema::ACTIVE ] ) ;
+        $this->assertSame( [] , $this->traces ) ;
+    }
+
     public function testTheFlagsAndTheState() :void
     {
         $this->posters() ;
@@ -472,6 +599,28 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertSame( 0 , $tester->getStatusCode() ) ;
         $this->assertStringContainsString( 'posters' , $tester->getDisplay() ) ;
         $this->assertStringContainsString( 'archived' , $tester->getDisplay() ) ;
+    }
+
+    public function testListSaysThereIsNoCatalogue() :void
+    {
+        $tester = $this->command( [ 'action' => 'list' ] ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'No catalogue.' , $tester->getDisplay() ) ;
+        $this->assertStringNotContainsString( 'Unadmitted' , $tester->getDisplay() , 'no table without a row' ) ;
+    }
+
+    public function testListTellsWhyACatalogueCannotBeReadAndShowsTheOthers() :void
+    {
+        $this->posters() ;
+
+        $this->model->documents[ 'broken' ] = self::broken() ;
+
+        $tester = $this->command( [ 'action' => 'list' ] ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'broken : The largest file of the catalogue "broken" must be a number of bytes.' , self::display( $tester ) ) ;
+        $this->assertMatchesRegularExpression( '/ posters .* active /' , $tester->getDisplay() ) ;
     }
 
     public function testListCountsTheMediaApartFromTheTrash() :void
@@ -561,6 +710,19 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertSame( [ 'medias.catalogues.import' ] , array_column( $this->traces , 'event' ) ) ;
     }
 
+    public function testTheExportIsPrintedWithoutAFile() :void
+    {
+        $this->posters() ;
+
+        $tester  = $this->command( [ 'action' => 'export' ] ) ;
+        $printed = json_decode( $tester->getDisplay() , true ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() ) ;
+        $this->assertIsArray( $printed , 'the JSON alone, without a title' ) ;
+        $this->assertSame( [ 'posters' ] , array_column( $printed , Schema::_KEY ) ) ;
+        $this->assertSame( 1024 , $printed[ 0 ][ MediaCatalogue::MAX_BYTES ] ) ;
+    }
+
     public function testImportReadsTheBlocksOfASeed() :void
     {
         $file = $this->directory . '/seed.toml' ;
@@ -569,6 +731,34 @@ final class MediasCataloguesCommandTest extends TestCase
 
         $this->assertSame( 0 , $this->command( [ 'action' => 'import' , 'key' => $file , '--yes' => true ] )->getStatusCode() ) ;
         $this->assertSame( 100 , $this->model->documents[ 'notes' ][ MediaCatalogue::MAX_BYTES ] ) ;
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     */
+    public static function files() :array
+    {
+        return
+        [
+            'a seed without the catalogues'   => [ 'seed.toml'       , "[medias]\nminFreeBytes = 1000\n"       , 'holds no [[medias.catalogues]] blocks.' ] ,
+            'a seed whose blocks are a table' => [ 'seed.toml'       , "[medias.catalogues]\nkey = \"notes\"\n" , 'holds no [[medias.catalogues]] blocks.' ] ,
+            'a JSON that is one catalogue'    => [ 'catalogues.json' , '{ "_key" : "notes" }'                  , 'must hold a list of catalogues.' ] ,
+            'a JSON that is a text'           => [ 'catalogues.json' , '"notes"'                               , 'must hold a list of catalogues.' ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'files' )]
+    public function testImportRefusesAFileThatHoldsNoListOfCatalogues( string $name , string $content , string $why ) :void
+    {
+        $file = $this->directory . '/' . $name ;
+
+        file_put_contents( $file , $content ) ;
+
+        $tester = $this->command( [ 'action' => 'import' , 'key' => $file , '--yes' => true ] ) ;
+
+        $this->assertSame( 1 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( $why , self::display( $tester ) ) ;
+        $this->assertSame( [] , $this->model->documents ) ;
     }
 
     public function testAnUnknownActionFails() :void
@@ -582,6 +772,24 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         new MediasCataloguesCommand( 'command:medias:catalogues' , ControllerContainer::create() , [] ) ;
+    }
+
+    public function testTheCommandNeedsTheRightsOfTheCatalogues() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'needs the rights of a catalogue' ) ;
+
+        new MediasCataloguesCommand( 'command:medias:catalogues' , ControllerContainer::create() , [ MediasCataloguesCommand::CATALOGUES => $this->catalogues ] ) ;
+    }
+
+    /**
+     * A catalogue of the base that cannot be read : it does not say the largest file it takes.
+     *
+     * @return array<string, mixed>
+     */
+    private static function broken() :array
+    {
+        return [ Schema::_KEY => 'broken' , Schema::NAME => 'Broken' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] ] ;
     }
 
     /**
@@ -728,6 +936,75 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertSame( AuditActionType::DELETE , $this->traces[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
     }
 
+    public function testDestroyAsksForTheKeyAgain() :void
+    {
+        $this->notes() ;
+
+        $this->media->records = [] ;
+
+        $tester = $this->command( [ 'action' => 'destroy' , 'key' => 'notes' , '--yes' => true ] , [ 'posters' ] , init : $this->destroying() ) ;
+
+        $this->assertSame( 1 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'The key typed is not the one of the catalogue : nothing is done.' , self::display( $tester ) ) ;
+        $this->assertArrayHasKey( 'notes' , $this->model->documents ) ;
+        $this->assertSame( [] , $this->traces ) ;
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     */
+    public static function moments() :array
+    {
+        return
+        [
+            'once it is empty' => [ false ] ,
+            'now'              => [ true ] ,
+        ] ;
+    }
+
+    /**
+     * Another administrator destroys the catalogue between the moment it is read and the moment it goes.
+     */
+    #[DataProvider( 'moments' )]
+    public function testDestroyTellsThatTheCatalogueWentMeanwhile( bool $now ) :void
+    {
+        $this->notes() ;
+
+        $medias = $this->createStub( ListModel::class ) ;
+
+        $medias->method( 'list' )->willReturnCallback( function() :array
+        {
+            $this->model->documents = [] ;
+            return [] ;
+        }) ;
+
+        $this->catalogues = new MediaCatalogues( $this->model , $medias , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) ) ;
+
+        $tester = $this->command( [ 'action' => 'destroy' , 'key' => 'notes' , '--now' => $now , '--yes' => true ] , [ 'notes' ] , init : $this->destroying() ) ;
+
+        $this->assertSame( 1 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'No catalogue has the key "notes".' , self::display( $tester ) ) ;
+        $this->assertCount( 2 , $this->media->records , 'nothing is purged' ) ;
+        $this->assertDirectoryDoesNotExist( $this->directory . '/backups' ) ;
+        $this->assertSame( [] , $this->traces ) ;
+    }
+
+    public function testDestroyNowTellsWhereTheMediaWouldBeWritten() :void
+    {
+        $this->notes() ;
+
+        $file   = $this->directory . '/notes.json' ;
+        $tester = $this->command( [ 'action' => 'destroy' , 'key' => 'notes' , '--now' => true , '--backup' => $file ] , init : $this->destroying() ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( 'holds 2 media' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( sprintf( 'They would be written in %s, then purged' , $file ) , $tester->getDisplay() ) ;
+        $this->assertStringNotContainsString( 'is not destroyed' , $tester->getDisplay() ) ;
+        $this->assertFileDoesNotExist( $file ) ;
+        $this->assertArrayHasKey( 'notes' , $this->model->documents ) ;
+        $this->assertCount( 2 , $this->media->records ) ;
+    }
+
     public function testDestroyNowExportsInTheBackupsThenPurges() :void
     {
         $this->notes() ;
@@ -847,6 +1124,22 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertSame( 0 , $tester->getStatusCode() ) ;
         $this->assertStringContainsString( 'nothing changes' , $tester->getDisplay() ) ;
         $this->assertSame( [] , $this->traces , 'a second pass writes nothing' ) ;
+    }
+
+    public function testInitLeavesOutWhatIsNotACatalogueWithItsKey() :void
+    {
+        $defaults = self::defaults() ;
+        $broken   = [ 'notes' , [ Schema::NAME => 'Without a key' ] , [ Schema::_KEY => 7 ] ] ;
+
+        $tester = $this->command( [ 'action' => 'init' ] , init : [ MediasCataloguesCommand::DEFAULT_CATALOGUES => $broken ] ) ;
+
+        $this->assertSame( 1 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'declares no catalogue of its own' , self::display( $tester ) ) ;
+
+        $defaults[ MediasCataloguesCommand::DEFAULT_CATALOGUES ] = [ ...$broken , ...$defaults[ MediasCataloguesCommand::DEFAULT_CATALOGUES ] ] ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'init' ] , init : $defaults )->getStatusCode() ) ;
+        $this->assertSame( [ 'notes' , 'posters' ] , array_keys( $this->model->documents ) ) ;
     }
 
     public function testInitWritesNothingWhenACatalogueCannotBeUsed() :void

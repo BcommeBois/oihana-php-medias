@@ -256,6 +256,30 @@ final class MediaRoomAlerterTest extends TestCase
         $this->assertSame( MediaRoomSubject::CATALOGUE , $this->model->lines[ 0 ][ Schema::OBJECT ][ Schema::AT_TYPE ] ) ;
     }
 
+    public function testOnlyWhatTellsItsRoomIsMeasured() :void
+    {
+        $diagnosis = new MediaDiagnosis
+        (
+            storages :
+            [
+                'cloud' => new StorageRoom( files : 3 , bytes : 3 * self::GB ) ,
+                'disk'  => new StorageRoom( free : 20 * self::GB , total : 250 * self::GB , files : 3 , bytes : 3 * self::GB ) ,
+            ] ,
+            catalogues :
+            [
+                'former'  => new CatalogueRoom( records : 3 , bytes : 99 * self::GB ) ,
+                'library' => new CatalogueRoom( records : 3 , bytes : 92 * self::GB , maxTotalBytes : 100 * self::GB ) ,
+            ]
+        ) ;
+
+        $this->assertTrue( $this->alerter()->diagnosed( $diagnosis , $this->storages() ) ) ;
+
+        $measured = array_map( static fn( array $line ) :mixed => $line[ Schema::OBJECT ][ Schema::ID ] ?? null , $this->model->lines ) ;
+
+        $this->assertCount( 2 , $this->emails ) ;
+        $this->assertSame( [ 'disk' , 'library' ] , array_values( array_unique( $measured ) ) ) ;
+    }
+
     public function testAnUnknownTimezoneIsRefused() :void
     {
         $this->expectException( InvalidArgumentException::class ) ;

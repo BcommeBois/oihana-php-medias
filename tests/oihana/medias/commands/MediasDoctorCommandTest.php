@@ -14,8 +14,11 @@ use oihana\medias\enums\MediaCompanionRole ;
 use oihana\medias\enums\MediaNature ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\MediaAttacher ;
+use oihana\medias\MediaClosedFolders ;
 use oihana\medias\MediaCompanion ;
+use oihana\medias\MediaCopier ;
 use oihana\medias\MediaDoctor ;
+use oihana\medias\MediaFolders ;
 use oihana\medias\MediaHistory ;
 use oihana\medias\MediaProperties ;
 use oihana\medias\MediaPropertyDoctor ;
@@ -37,7 +40,9 @@ use PHPUnit\Framework\TestCase ;
 use Symfony\Component\Console\Tester\CommandTester ;
 
 use tests\oihana\medias\controllers\ControllerContainer ;
+use tests\oihana\medias\MediaCopiesModel ;
 use tests\oihana\medias\MediaDoctorModel ;
+use tests\oihana\medias\MediaFoldersModel ;
 use tests\oihana\medias\MediaHistoryModel ;
 use tests\oihana\medias\MediaLinksModel ;
 use tests\oihana\medias\MediaPropertiesModel ;
@@ -47,6 +52,7 @@ use tests\oihana\medias\MediaShareLinksFixtureTrait ;
 use tests\oihana\medias\RoomStorage ;
 
 use function oihana\files\deleteDirectory ;
+use function oihana\files\formatFileSize ;
 use function oihana\files\storage\hashPath ;
 
 /**
@@ -151,16 +157,23 @@ final class MediasDoctorCommandTest extends TestCase
         ] ;
     }
 
-    private function tester( ?int $alertFreeBytes = 25 * 1024 ** 3 , ?MediaAttacher $attacher = null , ?MediaRoomAlerter $alerter = null , ?MediaShareLinks $shareLinks = null , ?MediaReleaser $releaser = null , ?MediaPropertyDoctor $propertyDoctor = null ) :CommandTester
+    private function tester( ?int $alertFreeBytes = 25 * 1024 ** 3 , ?MediaAttacher $attacher = null , ?MediaRoomAlerter $alerter = null , ?MediaShareLinks $shareLinks = null , ?MediaReleaser $releaser = null , ?MediaPropertyDoctor $propertyDoctor = null , ?Catalogues $catalogues = null , ?DiskStorage $copies = null , ?MediaFolders $folders = null , ?MediaClosedFolders $closed = null ) :CommandTester
     {
+        $catalogues ??= new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 1048576 , maxTotalBytes : 5 * 1024 ** 3 ) ] ) ;
+
+        $storages = new Storages( [ 'disk' => $this->storage ] , $copies === null ? [] : [ 'disk' => $copies ] , alertFreeBytes : $alertFreeBytes === null ? [] : [ 'disk' => $alertFreeBytes ] ) ;
+
         $doctor = new MediaDoctor
         (
-            new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 1048576 , maxTotalBytes : 5 * 1024 ** 3 ) ] ) ,
-            new Storages( [ 'disk' => $this->storage ] , alertFreeBytes : $alertFreeBytes === null ? [] : [ 'disk' => $alertFreeBytes ] ) ,
+            $catalogues ,
+            $storages ,
             $this->model ,
             clock          : fn() :int => 1_800_000_000 ,
             attacher       : $attacher ,
+            copier         : $copies === null ? null : new MediaCopier( $catalogues , $storages , new MediaCopiesModel() ) ,
             alerter        : $alerter ,
+            folders        : $folders ,
+            closed         : $closed ,
             shareLinks     : $shareLinks ,
             releaser       : $releaser ,
             propertyDoctor : $propertyDoctor
@@ -191,6 +204,15 @@ final class MediasDoctorCommandTest extends TestCase
         $this->assertStringContainsString( '250 GB' , $display ) ;
         $this->assertStringContainsString( '5 GB'   , $display , 'the room of the catalogue' ) ;
         $this->assertStringContainsString( 'The media library is sound.' , $display ) ;
+    }
+
+    public function testALibraryWithoutACatalogueSaysIt() :void
+    {
+        $tester = $this->tester( catalogues : new Catalogues( [] ) ) ;
+
+        $this->assertSame( 0 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'No catalogue is declared.' , $tester->getDisplay() ) ;
+        $this->assertStringNotContainsString( 'In the trash' , $tester->getDisplay() , 'no table without a row' ) ;
     }
 
     public function testAStorageShortOfRoomEndsOnAFailure() :void
@@ -233,6 +255,59 @@ final class MediasDoctorCommandTest extends TestCase
 
         $this->assertSame( 1 , $tester->execute( [] ) ) ;
         $this->assertStringContainsString( 'Records without their file : 1' , $tester->getDisplay() ) ;
+    }
+
+    public function testAFileThatDoesNotWeighWhatItsRecordSaysIsToldWithBothSizes() :void
+    {
+        $this->record( '9' , $this->store( 'spring fair' ) , 2048 ) ;
+
+        $tester = $this->tester() ;
+
+        $this->assertSame( 1 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'Files that do not weigh what their record says : 1' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( sprintf( ' — %s (2048 bytes) said, %s (11 bytes) found' , formatFileSize( 2048 ) , formatFileSize( 11 ) ) , $tester->getDisplay() ) ;
+    }
+
+    public function testOnlyTheFirstRecordsOfAListArePrinted() :void
+    {
+        for ( $key = 1 ; $key <= 23 ; $key++ )
+        {
+            $this->record( (string) ( 100 + $key ) , hash( 'sha256' , 'gone' ) , 4 ) ;
+        }
+
+        $tester = $this->tester() ;
+
+        $this->assertSame( 1 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'Records without their file : 23' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '  120 · posters' , $tester->getDisplay() ) ;
+        $this->assertStringNotContainsString( '  121 · posters' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '… and 3 more.' , $tester->getDisplay() ) ;
+    }
+
+    public function testTheRecordsOfTheTrashWithoutTheirDayOfPurgeAreNamedWithoutAFailure() :void
+    {
+        $sha256 = $this->store( 'spring fair' ) ;
+
+        $this->record( '41' , $sha256 , 11 ) ;
+        $this->record( '42' , $sha256 , 11 ) ;
+        $this->record( '43' , $sha256 , 11 ) ;
+
+        $this->model->records[ 0 ][ MediaProp::TRASHED    ] = '2027-01-01T00:00:00Z' ;
+        $this->model->records[ 1 ][ MediaProp::TRASHED    ] = '2027-01-01T00:00:00Z' ;
+        $this->model->records[ 2 ][ MediaProp::TRASHED    ] = '2027-01-01T00:00:00Z' ;
+        $this->model->records[ 2 ][ MediaProp::PURGE_DATE ] = '2027-01-31T00:00:00Z' ;
+
+        $tester = $this->tester() ;
+
+        $this->assertSame( 0 , $tester->execute( [] ) ) ;
+        $this->assertMatchesRegularExpression( '/Records of the trash without their day of purge .* : 2\n.*\n\n?  41 · 42\n/' , $tester->getDisplay() ) ;
+
+        $this->model->records = [] ;
+
+        $without = $this->tester() ;
+
+        $this->assertSame( 0 , $without->execute( [] ) ) ;
+        $this->assertStringNotContainsString( 'day of purge' , $without->getDisplay() ) ;
     }
 
     public function testASvgThatIsNotSafeEndsOnAFailureAndTellsWhy() :void
@@ -287,6 +362,33 @@ final class MediasDoctorCommandTest extends TestCase
 
         $this->assertSame( 0 , $tester->execute( [ '--prune' => true , '--yes' => true ] ) ) ;
         $this->assertFalse( $this->storage->has( $sha256 ) ) ;
+    }
+
+    public function testTheCopiesHaveTheirRoomAndThePruneRemovesThoseNoOriginalAsksFor() :void
+    {
+        mkdir( $this->directory . '/copies' , 0700 , true ) ;
+
+        $copies = new DiskStorage( $this->directory . '/copies' ) ;
+        $file   = $this->directory . '/old.webp' ;
+        $stale  = hash( 'sha256' , 'stale' ) ;
+
+        file_put_contents( $file , 'old copy' ) ;
+
+        $copies->put( $stale , $file ) ;
+
+        $tester = $this->tester( copies : $copies ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--prune' => true , '--only' => 'copies' ] ) ) ;
+        $this->assertMatchesRegularExpression( '/ ' . sprintf( MediasDoctorCommand::COPIES_LABEL , 'disk' ) . ' .* 1 +8 B /' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( 'Would be removed — copies no original asks for (DRY-RUN : --yes removes) : 1 (8 B)' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( 'disk · ' . $stale , $tester->getDisplay() ) ;
+        $this->assertTrue( $copies->has( $stale ) ) ;
+
+        $tester = $this->tester( copies : $copies ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--prune' => true , '--only' => 'copies' , '--yes' => true ] ) ) ;
+        $this->assertStringContainsString( 'Removed — copies no original asks for : 1 (8 B)' , $tester->getDisplay() ) ;
+        $this->assertFalse( $copies->has( $stale ) ) ;
     }
 
     public function testYesAloneRemovesNothing() :void
@@ -397,6 +499,98 @@ final class MediasDoctorCommandTest extends TestCase
 
         $this->assertSame( 0 , $without->execute( [] ) ) ;
         $this->assertStringNotContainsString( 'Share links' , $without->getDisplay() ) ;
+    }
+
+    /**
+     * The folders of the library, « Contracts » (100) closed.
+     */
+    private function closedFolder() :MediaFoldersModel
+    {
+        $folders = new MediaFoldersModel() ;
+        $key     = $folders->add( 'Contracts' , 'posters' ) ;
+
+        $folders->update( [ Arango::VALUE => $key , Arango::DOC => [ MediaProp::CLOSED => true , MediaProp::CLOSED_IN => $key ] ] ) ;
+
+        return $folders ;
+    }
+
+    public function testAWrongMarkOfAClosedFolderIsNamedAndEndsOnAFailure() :void
+    {
+        $records = new MediaRecordsModel() ;
+        $folders = new MediaFolders( $this->closedFolder() , $records ) ;
+
+        $records->records[] = [ Schema::_KEY => '7042' , MediaProp::ANCESTORS => [ '100' ] ] ;
+
+        $tester = $this->tester( folders : $folders ) ;
+
+        $this->assertSame( 1 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'Media and folders whose mark of a closed folder is wrong : 1' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( "\n  7042\n" , $tester->getDisplay() ) ;
+
+        $records->records[ 0 ][ MediaProp::CLOSED_IN ] = '100' ;
+
+        $tester = $this->tester( folders : $folders ) ;
+
+        $this->assertSame( 0 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'Media and folders whose mark of a closed folder is wrong : 0' , $tester->getDisplay() ) ;
+    }
+
+    public function testAClosedFolderNobodyManagesIsNamedAndEndsOnAFailure() :void
+    {
+        $this->openLinks() ;
+
+        $closed = new MediaClosedFolders( new MediaFolders( $this->closedFolder() , new MediaRecordsModel() ) , $this->shares , $this->catalogues ) ;
+        $tester = $this->tester( closed : $closed ) ;
+
+        $this->assertSame( 1 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'Closed folders nobody manages any longer : 1' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '100 « Contracts »' , $tester->getDisplay() ) ;
+
+        $this->enter( '73005' , folder : '100' ) ;
+
+        $tester = $this->tester( closed : $closed ) ;
+
+        $this->assertSame( 0 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'Closed folders nobody manages any longer : 0' , $tester->getDisplay() ) ;
+        $this->assertStringNotContainsString( 'Contracts' , $tester->getDisplay() ) ;
+    }
+
+    /**
+     * 22 media badly marked, 23 closed folders without a manager, 24 records of the trash without their day of purge.
+     */
+    public function testOnlyTheFirstKeysOfAListArePrinted() :void
+    {
+        $this->openLinks() ;
+
+        $folders = new MediaFoldersModel() ;
+        $records = new MediaRecordsModel() ;
+        $sha256  = $this->store( 'spring fair' ) ;
+
+        for ( $index = 1 ; $index <= 23 ; $index++ )
+        {
+            $key = $folders->add( sprintf( 'Contracts %02d' , $index ) , 'posters' ) ;
+
+            $folders->update( [ Arango::VALUE => $key , Arango::DOC => [ MediaProp::CLOSED => true , MediaProp::CLOSED_IN => $key ] ] ) ;
+        }
+
+        for ( $index = 1 ; $index <= 22 ; $index++ )
+        {
+            $records->records[] = [ Schema::_KEY => (string) ( 7000 + $index ) , MediaProp::ANCESTORS => [ '100' ] ] ;
+        }
+
+        for ( $index = 1 ; $index <= 24 ; $index++ )
+        {
+            $this->record( (string) ( 4000 + $index ) , $sha256 , 11 ) ;
+            $this->model->records[ $index - 1 ][ MediaProp::TRASHED ] = '2027-01-01T00:00:00Z' ;
+        }
+
+        $tree   = new MediaFolders( $folders , $records ) ;
+        $tester = $this->tester( folders : $tree , closed : new MediaClosedFolders( $tree , $this->shares , $this->catalogues ) ) ;
+
+        $this->assertSame( 1 , $tester->execute( [] ) ) ;
+        $this->assertMatchesRegularExpression( '/ · 7020\n  … and 2 more\./' , $tester->getDisplay() ) ;
+        $this->assertMatchesRegularExpression( '/ · 119 « Contracts 20 »\n  … and 3 more\./' , $tester->getDisplay() ) ;
+        $this->assertMatchesRegularExpression( '/ · 4020\n  … and 4 more\./' , $tester->getDisplay() ) ;
     }
 
     /**

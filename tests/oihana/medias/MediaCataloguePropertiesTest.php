@@ -14,6 +14,8 @@ use oihana\medias\MediaCatalogues ;
 use oihana\medias\MediaResource ;
 use oihana\medias\MediaResources ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
@@ -183,5 +185,21 @@ final class MediaCataloguePropertiesTest extends TestCase
 
         $this->assertSame( [ 'shops.logo' , 'shops.sheet' ] , $properties->naming( 'sheets' ) ) ;
         $this->assertSame( [] , $properties->naming( 'posters' ) ) ;
+    }
+
+    public function testWhatCannotBeReadIsLeftOutAndTheOthersAreServed() :void
+    {
+        $sheet = (object) [ Schema::_KEY => 'shops.sheet' , MediaPropertyField::RESOURCE => 'shops' , MediaPropertyField::NAME => 'sheet' , MediaPropertyField::CATALOGUES => [ 'sheets' ] ] ;
+        $model = $this->createStubForIntersectionOfInterfaces( [ ListModel::class , UpdateModel::class ] ) ;
+
+        $model->method( 'list' )->willReturn
+        ([
+            null ,
+            'shops.logo' ,
+            (object) [ Schema::_KEY => 'shops.photos' , MediaPropertyField::CATALOGUES => [ 'sheets' ] ] ,
+            $sheet ,
+        ]) ;
+
+        $this->assertSame( [ 'shops.sheet' ] , new MediaCatalogueProperties( $model , new MediaResources( [] ) )->naming( 'sheets' ) ) ;
     }
 }

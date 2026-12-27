@@ -238,6 +238,15 @@ final class MediaPropertyReviewTest extends TestCase
         $this->assertSame( [] , $this->review()->unadmitted( self::property( rules : [ 'max' => 3 ] ) ) ) ;
     }
 
+    public function testALinkThatCannotBeReadCountsForNothing() :void
+    {
+        $links = $this->createStub( StreamModel::class ) ;
+
+        $links->method( 'stream' )->willReturnCallback( function( array $init = [] ) :Generator { yield 'lost' ; yield from $this->links->stream( $init ) ; } ) ;
+
+        $this->assertSame( 4 , new MediaPropertyReview( $links , 'models:medias' , self::catalogues() )->measure( [ self::property() ] )[ 'shops.photos' ][ 'mediaCount' ] ) ;
+    }
+
     public function testTheUnadmittedAreInTheOrderOfTheirResources() :void
     {
         $this->assertSame

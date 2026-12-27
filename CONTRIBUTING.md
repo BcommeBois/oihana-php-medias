@@ -4,7 +4,7 @@ Thanks for helping improve **oihana/php-medias**.
 
 ## Requirements
 
-- **PHP 8.4+**, with the extensions listed in `composer.json` and `imagick`
+- **PHP 8.4+**, with the extensions listed in `composer.json`, `imagick` and `pcntl` included
 - **Composer**
 - **Xdebug** or **PCOV** — only needed to measure the test coverage
 

@@ -478,7 +478,10 @@ final class MediaCopier
 
         if ( $temporary === false )
         {
+            // tempnam() fails only when the temporary directory of the system cannot be written either.
+            // @codeCoverageIgnoreStart
             throw new LogicException( 'No temporary file can be made to write a copy.' ) ;
+            // @codeCoverageIgnoreEnd
         }
 
         $image = null ;

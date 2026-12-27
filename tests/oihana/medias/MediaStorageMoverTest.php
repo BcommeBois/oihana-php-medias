@@ -17,6 +17,9 @@ use oihana\medias\MediaCompanion ;
 use oihana\medias\MediaStorageMove ;
 use oihana\medias\MediaStorageMover ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
@@ -293,6 +296,19 @@ final class MediaStorageMoverTest extends TestCase
         $this->assertFalse( $this->source->has( $picture ) ) ;
     }
 
+    public function testARowThatIsNoRecordIsLeftOut() :void
+    {
+        $this->hosted( 'p1' , 'posters' , 'one' ) ;
+
+        $model = $this->createStubForIntersectionOfInterfaces( [ CountModel::class , ListModel::class , UpdateModel::class ] ) ;
+
+        $model->method( 'list' )->willReturnCallback( fn( array $init = [] ) :array => [ 'lost' , ...$this->model->list( $init ) ] ) ;
+
+        $plan = new MediaStorageMover( new Catalogues() , new Storages( [ 'disk' => $this->source , 'archive' => $this->target ] ) , $model )->plan( 'disk' , 'archive' ) ;
+
+        $this->assertSame( [ 1 , 1 ] , [ $plan->records , $plan->files ] ) ;
+    }
+
     public function testAFileARecordNamesTwiceCountsOnce() :void
     {
         $this->hosted( 'p1' , 'posters' , 'one' ) ;
@@ -413,6 +429,38 @@ final class MediaStorageMoverTest extends TestCase
         $this->assertTrue( $this->target->has( $sha256 ) ) ;
     }
 
+    public function testACopyOfADamagedFileIsTakenBackFromTheTarget() :void
+    {
+        $sha256 = $this->file( $this->source , 'damaged' , hash( 'sha256' , 'one' ) ) ;
+
+        $this->record( 'p1' , 'posters' , $sha256 ) ;
+
+        $done = $this->mover()->move( 'disk' , 'archive' ) ;
+
+        $this->assertSame( [ $sha256 . ' : its copy in the target does not give its hash ; its records stay.' ] , $done->failures ) ;
+        $this->assertSame( [ 0 , 0 , 0 ] , [ $done->moved , $done->changed , $done->erased ] ) ;
+        $this->assertFalse( $this->target->has( $sha256 ) ) ;
+        $this->assertTrue( $this->source->has( $sha256 ) ) ;
+        $this->assertSame( 'disk' , $this->model->records[ 'p1' ][ MediaProp::STORAGE ] ) ;
+    }
+
+    public function testAFileTheTargetCannotStoreIsAFailureAndTheOthersMove() :void
+    {
+        $one = $this->hosted( 'p1' , 'posters' , 'one' ) ;
+        $two = $this->hosted( 'p2' , 'posters' , 'two' ) ;
+
+        file_put_contents( $this->root . '/archive/' . substr( $one , 0 , 2 ) , 'in the place of a directory' ) ;
+
+        $done = $this->mover()->move( 'disk' , 'archive' ) ;
+
+        $this->assertCount( 1 , $done->failures ) ;
+        $this->assertStringStartsWith( $one . ' : The directory' , $done->failures[ 0 ] ) ;
+        $this->assertSame( [ 1 , 1 , 1 ] , [ $done->moved , $done->changed , $done->erased ] ) ;
+        $this->assertSame( [ 'disk' , 'archive' ] , [ $this->model->records[ 'p1' ][ MediaProp::STORAGE ] , $this->model->records[ 'p2' ][ MediaProp::STORAGE ] ] ) ;
+        $this->assertTrue( $this->source->has( $one ) ) ;
+        $this->assertTrue( $this->target->has( $two ) ) ;
+    }
+
     public function testAFileTheSourceLacksIsAFailureAndItsRecordStays() :void
     {
         $this->record( 'p1' , 'posters' , str_repeat( 'a' , 64 ) ) ;
@@ -493,6 +541,16 @@ final class MediaStorageMoverTest extends TestCase
         }
     }
 
+    public function testAStorageThatCannotBeReadIsToldApartFromOneThatIsNotThere() :void
+    {
+        $storages = new Storages( [ 'archive' => $this->target ] , unreadable : [ 'disk' => 'Its root is missing.' ] ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'The storage "disk" cannot be read : its files do not move.' ) ;
+
+        new MediaStorageMover( new Catalogues() , $storages , $this->model )->plan( 'disk' , 'archive' ) ;
+    }
+
     public function testAnArchivedSourceGivesItsFiles() :void
     {
         $this->hosted( 'p1' , 'posters' , 'one' ) ;
@@ -507,6 +565,11 @@ final class MediaStorageMoverTest extends TestCase
         $plan = $this->mover( posters : 'disk' )->plan( 'disk' , 'archive' , [ 'posters' ] ) ;
 
         $this->assertSame( [ 'posters' ] , $plan->senders ) ;
+    }
+
+    public function testACatalogueThatNamesNoStorageAmongSeveralSendsNothing() :void
+    {
+        $this->assertSame( [ 'sheets' ] , $this->mover( posters : null )->plan( 'disk' , 'archive' )->senders ) ;
     }
 
     public function testFitsKeepsTheGuard() :void

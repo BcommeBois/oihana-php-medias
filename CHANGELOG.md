@@ -22,3 +22,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
   Coming from `oihana/php-api`, a class keeps its name : `oihana\api\medias\…` becomes `oihana\medias\…`, and
   `oihana\api\commands\medias\…` becomes `oihana\medias\commands\…`.
+
+### Changed
+
+- 2026-12-27 — Every line of the library is run by a test. What a test cannot cause — the temporary directory of the system
+  that cannot be written — is marked in the code (`@codeCoverageIgnore`), four places in all. Four checks that could never
+  apply are gone : `MediaPurger` and `mediaKeptPhotoData()` go through what they read, the `init` of
+  `command:medias:catalogues` no longer checks a key twice. Nothing changes for an application.
+- 2026-12-27 — The tests need the extension `pcntl`, on top of `imagick`.

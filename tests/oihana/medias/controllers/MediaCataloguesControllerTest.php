@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias\controllers ;
 
+use InvalidArgumentException ;
 use ReflectionClass ;
 
 use oihana\arango\models\Edges ;
@@ -24,10 +25,16 @@ use oihana\medias\MediaCatalogues ;
 use oihana\medias\MediaResource ;
 use oihana\medias\MediaResources ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateManyModel ;
+use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
@@ -884,5 +891,97 @@ final class MediaCataloguesControllerTest extends TestCase
 
         $this->assertFalse( $this->ask( 'get' , $upload , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'upload' ] ) ;
         $this->assertTrue ( $this->ask( 'get' , [ ...$upload , 'PARAM:publish.posters' ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'upload' ] ) ;
+    }
+
+    /**
+     * @param array<string, mixed> $init
+     */
+    #[DataProvider( 'missing' )]
+    public function testTheControllerNeedsTheCataloguesAndTheObjectOfTheirCapabilities( array $init , string $message ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( $message ) ;
+
+        new MediaCataloguesController( ControllerContainer::create( [ 'catalogues' => $this->catalogues ] ) , $init ) ;
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function missing() :iterable
+    {
+        yield 'no catalogues'   => [ [ MediaCataloguesController::MEDIAS => '/medias' ] , 'needs the catalogues' ] ;
+        yield 'no object'       => [ [ MediaCataloguesController::CATALOGUES => 'catalogues' ] , 'needs the object of the media controller' ] ;
+        yield 'an empty object' => [ [ MediaCataloguesController::CATALOGUES => 'catalogues' , MediaCataloguesController::MEDIAS => '' ] , 'needs the object of the media controller' ] ;
+    }
+
+    /**
+     * The catalogues, over a model that answers a reading by key with each of these documents in turn, and must write none :
+     * someone else writes between two readings.
+     */
+    private function raced( ?object ...$documents ) :MediaCatalogues
+    {
+        $model = $this->createMockForIntersectionOfInterfaces( [ GetModel::class , InsertModel::class , ListModel::class , UpdateManyModel::class , UpdateModel::class ] ) ;
+
+        $model->expects( $this->exactly( count( $documents ) ) )->method( 'get' )->willReturnOnConsecutiveCalls( ...$documents ) ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+        $model->expects( $this->never() )->method( 'update' ) ;
+
+        return new MediaCatalogues( $model , $this->records , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) ) ;
+    }
+
+    public function testACatalogueRemovedMeanwhileIsNotChanged() :void
+    {
+        $this->catalogues = $this->raced( $this->catalogues->find( 'notes' ) , null ) ;
+
+        $this->assertSame( 404 , $this->ask( 'patch' , [ ...self::READ_ALL , 'PARAM:manage.notes' ] , 'notes' , [ Schema::NAME => 'Memos' ] )[ 0 ] ) ;
+    }
+
+    public function testACatalogueMadeMeanwhileIsNotMadeTwice() :void
+    {
+        $this->rights() ;
+
+        $this->catalogues = $this->raced( null , $this->catalogues->find( 'notes' ) ) ;
+
+        $this->assertRefused( 409 , MediaCatalogueRefusal::EXISTS , $this->ask( 'post' , body : [ Schema::_KEY => 'notes' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ) ;
+        $this->assertSame( [] , $this->permissions->documents , 'no capability is made for it' ) ;
+    }
+
+    public function testTheSecurityOfACatalogueThatIsNotThereIsNotFound() :void
+    {
+        $this->assertSame( 404 , $this->ask( 'security' , [ 'PARAM:catalogue.videos' ] , 'videos' , [ 'external' => [ 'link' ] ] )[ 0 ] ) ;
+        $this->assertNull( $this->catalogues->find( 'videos' ) ) ;
+    }
+
+    public function testNobodyReadsNoCatalogue() :void
+    {
+        $request = new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/catalogues' ) ;
+        $get     = $this->controller( self::READ_ALL )->get( $request , new SlimResponse() , [ 'id' => 'posters' ] ) ;
+        $list    = $this->controller( self::READ_ALL )->list( $request , new SlimResponse() ) ;
+
+        $this->assertInstanceOf( Response::class , $get ) ;
+        $this->assertInstanceOf( Response::class , $list ) ;
+        $this->assertSame( 404 , $get->getStatusCode() ) ;
+        $this->assertSame( [] , ( (array) json_decode( (string) $list->getBody() , true ) )[ 'result' ] ?? null ) ;
+    }
+
+    /**
+     * Casbin knows a role by its name : one that has none reads nothing, whatever an empty name would be given.
+     */
+    public function testARoleWithoutANameCannotReadTheMediaLibrary() :void
+    {
+        $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' , 'getInboundVertices' ] )->getStub() ;
+
+        $edges->method( 'insertEdge'         )->willReturn( (object) [] ) ;
+        $edges->method( 'getInboundVertices' )->willReturn( [ (object) [ Schema::_KEY => 'r1' , Schema::NAME => 'superadmin' ] , (object) [ Schema::_KEY => 'r9' , Schema::NAME => '' ] ] ) ;
+
+        $this->rights = new MediaCatalogueRights( $this->permissions , new MediaRightsModel( [ [ Schema::_KEY => 'r1' , Schema::NAME => 'superadmin' ] ] ) , new MediaRightsModel() , $edges , $edges , '/medias' , 'medias' ) ;
+
+        $this->rights->grant( $this->catalogue( 'notes' ) ) ;
+
+        $roles = $this->ask( 'access' , [ ...self::READ_ALL , 'PARAM:manage.notes' , 'reads:' , 'reads:superadmin' ] , 'notes' )[ 1 ][ 'roles' ] ?? [] ;
+
+        $this->assertIsArray( $roles ) ;
+        $this->assertSame( [ 'r9' => true , 'r1' => false ] , array_column( $roles , 'blocked' , '_key' ) ) ;
     }
 }

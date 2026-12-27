@@ -3,11 +3,15 @@
 namespace tests\oihana\medias ;
 
 use InvalidArgumentException ;
+use LogicException ;
 
 use oihana\medias\enums\MediaRejection ;
 use oihana\medias\exceptions\MediaRejectedException ;
 use oihana\medias\MediaPortraitFallback ;
 use oihana\medias\MediaPortraits ;
+use oihana\medias\MediaRecorder ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 
@@ -79,6 +83,40 @@ final class MediaPortraitsTest extends PortraitTestCase
             $this->assertSame( $before , [ $this->records->records , $this->links->edges ] , $case ) ;
             $this->assertSame( 1 , $this->stored() , $case ) ;
         }
+    }
+
+    public function testAPhotoWithoutARecordIsAFailureAndKeepsTheOneThere() :void
+    {
+        $this->portraits->replace( '12' , $this->photo( 'red' ) ) ;
+
+        $before = [ $this->records->records , $this->links->edges ] ;
+        $model  = $this->createStubForIntersectionOfInterfaces( [ InsertModel::class , ListModel::class ] ) ;
+
+        $model->method( 'insert' )->willReturn( null ) ;
+
+        $portraits = new MediaPortraits
+        (
+            $this->attacher ,
+            new MediaRecorder( $this->catalogues , $this->storages , $model ) ,
+            $this->releaser() ,
+            $this->purger() ,
+            $this->records ,
+            $this->catalogues ,
+            $this->users ,
+            self::USERS
+        ) ;
+
+        try
+        {
+            $portraits->replace( '12' , $this->photo( 'blue' ) ) ;
+            $this->fail( 'No record was written.' ) ;
+        }
+        catch ( LogicException $exception )
+        {
+            $this->assertSame( 'The way in wrote no record.' , $exception->getMessage() ) ;
+        }
+
+        $this->assertSame( $before , [ $this->records->records , $this->links->edges ] ) ;
     }
 
     public function testTheSameFileMakesAPhotoForEachPerson() :void

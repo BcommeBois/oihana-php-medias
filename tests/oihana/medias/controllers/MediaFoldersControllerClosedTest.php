@@ -3,10 +3,15 @@
 namespace tests\oihana\medias\controllers ;
 
 use Closure ;
+use InvalidArgumentException ;
 use ReflectionClass ;
 use ReflectionProperty ;
 
 use oihana\arango\enums\Arango ;
+use oihana\arango\models\Documents ;
+use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\auth\enums\Capability ;
+use oihana\controllers\enums\ControllerParam ;
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\controllers\MediaClosedFoldersController ;
@@ -30,6 +35,7 @@ use oihana\models\interfaces\GetModel ;
 use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
 
@@ -199,13 +205,8 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
     private function askClosed( string $method , ?string $key = null , ?array $body = null , array $granted = self::ADMIN , bool $m2m = false ) :Response
     {
         $controller = $this->wired( MediaClosedFoldersController::class , $granted , $m2m ) ;
-        $source     = $this->controller( $granted ) ;
-        $catalogues = new ReflectionProperty( $source , 'catalogues' )->getValue( $source ) ;
-        $tree       = new MediaFolders( $this->folderRecords , $this->records , static fn( Closure $work ) :mixed => $work() ) ;
 
-        $this->assertInstanceOf( Catalogues::class , $catalogues ) ;
-
-        new ReflectionProperty( MediaClosedFoldersController::class , 'closed'   )->setValue( $controller , new MediaClosedFolders( $tree , $this->shares , $catalogues , $this->links , $this->attacher() ) ) ;
+        new ReflectionProperty( MediaClosedFoldersController::class , 'closed'   )->setValue( $controller , $this->closedFolders() ) ;
         new ReflectionProperty( MediaClosedFoldersController::class , 'model'    )->setValue( $controller , $this->createStub( DocumentsModel::class ) ) ;
         new ReflectionProperty( MediaClosedFoldersController::class , 'notifier' )->setValue( $controller , $this->notifier() ) ;
 
@@ -246,11 +247,33 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
     }
 
     /**
+     * The model of the users, that finds the caller.
+     */
+    private function caller() :Documents
+    {
+        $users = $this->createStub( Documents::class ) ;
+
+        $users->method( 'get' )->willReturn( (object) [ Schema::_KEY => self::USER ] ) ;
+
+        return $users ;
+    }
+
+    /**
      * Closes a folder, as the caller.
      */
     private function close( string $key ) :void
     {
         $this->assertSame( 200 , $this->ask( 'patch' , $key , [ 'closed' => true ] )->getStatusCode() ) ;
+    }
+
+    /**
+     * The closed folders of the tree.
+     */
+    private function closedFolders() :MediaClosedFolders
+    {
+        $tree = new MediaFolders( $this->folderRecords , $this->records , static fn( Closure $work ) :mixed => $work() ) ;
+
+        return new MediaClosedFolders( $tree , $this->shares , $this->catalogues , $this->links , $this->attacher() ) ;
     }
 
     /**
@@ -752,6 +775,48 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->assertSame( 2 , $read() , 'the folder and those it holds, not the one beside' ) ;
     }
 
+    /**
+     * The container holds the services of the folders, the options name them : what a closing would do counts with each.
+     */
+    public function testReadsItsServicesInTheContainer() :void
+    {
+        $this->letOut()->create( 'folder' , $this->folderEnd( '101' ) , [] , self::USER ) ;
+        $this->give( '102' , 'users/' . self::OTHER_USER , [ 'role' => 'view' ] ) ;
+        $this->link( '1' , '12' ) ;
+
+        $this->records->records = [ [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' ] , Schema::OWNER => self::USER ] ] ;
+
+        $source     = $this->controller( self::MANAGER ) ;
+        $controller = new MediaFoldersController
+        (
+            ControllerContainer::create
+            ([
+                CapabilityEnforcerInterface::class => new ReflectionProperty( $source , 'capabilityEnforcer' )->getValue( $source ) ,
+                MediaAttacher::class               => $this->attacher() ,
+                MediaFolders::class                => new MediaFolders( $this->folderRecords , $this->records ) ,
+                MediaShareLinks::class             => $this->links ,
+                MediaShares::class                 => $this->shares ,
+            ]) ,
+            [
+                ControllerParam::CAPABILITIES       => [ Capability::OBJECT => '/medias' ] ,
+                MediaFoldersController::ATTACHER    => MediaAttacher::class ,
+                MediaFoldersController::CATALOGUES  => $this->lets ,
+                MediaFoldersController::FOLDERS     => MediaFolders::class ,
+                MediaFoldersController::LINKS       => MediaShareLinks::class ,
+                MediaFoldersController::SHARES      => MediaShares::class ,
+                MediaFoldersController::USERS_MODEL => $this->caller() ,
+            ]
+        ) ;
+
+        $init    = [] ;
+        $folder  = (object) [ Schema::_KEY => '101' , MediaProp::CATALOGUE => 'posters' , MediaProp::ANCESTORS => [ '100' ] , MediaProp::CLOSED_IN => null ] ;
+        $request = $this->request( 'GET' , '/medias/folders/101' )->withQueryParams( [ 'closing' => 'true' ] ) ;
+
+        new ReflectionClass( MediaFoldersController::class )->getMethod( 'afterModelCall' )->invokeArgs( $controller , [ $request , &$init , &$folder ] ) ;
+
+        $this->assertSame( [ 'links' => 1 , 'medias' => 1 , 'others' => 0 , 'published' => 0 , 'shares' => 1 , 'used' => 1 ] , $folder->closing ?? null ) ;
+    }
+
     public function testAClosedFolderIsOpenedByAPersonalLinkToItselfOnly() :void
     {
         $this->letOut() ;
@@ -925,6 +990,66 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->assertSame( 404 , $this->askClosed( 'get' , '100' )->getStatusCode() , 'open' ) ;
     }
 
+    /**
+     * The container holds the closed folders and the mails to those who manage them, the options name their services.
+     */
+    public function testReadsTheClosedFoldersInTheContainer() :void
+    {
+        $this->close( '101' ) ;
+        $this->leave( '101' ) ;
+        $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'manage' ] ) ;
+
+        $this->records->records = [ [ Schema::_KEY => '1' , Schema::CONTENT_SIZE => 100 , MediaProp::CLOSED_IN => '101' ] ] ;
+
+        $source     = $this->controller( self::ADMIN ) ;
+        $controller = new MediaClosedFoldersController
+        (
+            ControllerContainer::create
+            ([
+                CapabilityEnforcerInterface::class => new ReflectionProperty( $source , 'capabilityEnforcer' )->getValue( $source ) ,
+                MediaClosedFolders::class          => $this->closedFolders() ,
+                MediaClosedNotifier::class         => $this->notifier() ,
+            ]) ,
+            [
+                ControllerParam::CAPABILITIES                 => [ Capability::OBJECT => '/medias' ] ,
+                MediaClosedFoldersController::CATALOGUES      => $this->catalogues ,
+                MediaClosedFoldersController::CLOSED          => MediaClosedFolders::class ,
+                MediaClosedFoldersController::CLOSED_NOTIFIER => MediaClosedNotifier::class ,
+                MediaClosedFoldersController::USERS_MODEL     => $this->caller() ,
+            ]
+        ) ;
+
+        $request  = $this->request( 'POST' , '/medias/folders/closed/101/empty' )->withParsedBody( [ 'name' => 'Contracts' ] ) ;
+        $response = $controller->empty( $request , $this->response() , [ 'id' => '101' ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+        $this->assertSame( 200 , $response->getStatusCode() ) ;
+        $this->assertIsString( $this->records->find( '1' )[ MediaProp::TRASHED ] ?? null ) ;
+        $this->assertSame( [ 'zoe@example.org' ] , array_column( $this->mails , 0 ) , 'who manages it is told' ) ;
+    }
+
+    #[DataProvider( 'missing' )]
+    public function testTheControllerOfTheClosedFoldersNeedsThemAndTheCatalogues( string $missing , string $message ) :void
+    {
+        $init = [ MediaClosedFoldersController::CATALOGUES => $this->catalogues , MediaClosedFoldersController::CLOSED => $this->closedFolders() ] ;
+
+        unset( $init[ $missing ] ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( $message ) ;
+
+        new MediaClosedFoldersController( ControllerContainer::create() , $init ) ;
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function missing() :iterable
+    {
+        yield 'no catalogues'     => [ MediaClosedFoldersController::CATALOGUES , 'needs the register of the catalogues' ] ;
+        yield 'no closed folders' => [ MediaClosedFoldersController::CLOSED     , 'The controller of the closed folders needs them' ] ;
+    }
+
     public function testOnlyAUserWithTheCapabilityAdministersThem() :void
     {
         $this->close( '101' ) ;
@@ -957,6 +1082,16 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->assertSame( 404 , $this->askShares( 'list' , 'folder' , '100' , null , self::ADMIN )->getStatusCode() , 'an open folder' ) ;
         $this->assertSame( 404 , $this->askShares( 'list' , 'folder' , '101' , null , self::MANAGER )->getStatusCode() , 'a manager of the catalogue' ) ;
         $this->assertSame( 404 , $this->ask( 'patch' , '101' , [ 'closed' => false ] , self::ADMIN )->getStatusCode() , 'he does not open it' ) ;
+    }
+
+    public function testNoMailTellsOfASharePausedByAClosedFolder() :void
+    {
+        $below = $this->give( '102' , 'users/' . self::OTHER_USER , [ 'role' => 'view' ] ) ;
+
+        $this->close( '101' ) ;
+
+        $this->assertRefused( 409 , 'closed' , $this->askShares( 'notify' , null , $below ) ) ;
+        $this->assertSame( [] , $this->mails ) ;
     }
 
     public function testAMemberWhoAdministersTheFoldersDoesNotRaiseHimself() :void

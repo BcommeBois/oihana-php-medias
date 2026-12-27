@@ -25,6 +25,7 @@ use oihana\medias\embeds\MediaEmbeds ;
 use oihana\medias\embeds\SoundCloud ;
 use oihana\medias\embeds\Vimeo ;
 use oihana\medias\embeds\YouTube ;
+use oihana\medias\enums\MediaCompanionRole ;
 use oihana\medias\enums\MediaDuplicates ;
 use oihana\medias\enums\MediaNature ;
 use oihana\medias\enums\MediaProp ;
@@ -32,6 +33,7 @@ use oihana\medias\enums\MediaProvenance ;
 use oihana\medias\enums\MediaRejection ;
 use oihana\medias\enums\MediaSource ;
 use oihana\medias\exceptions\MediaRejectedException ;
+use oihana\medias\MediaCompanion ;
 use oihana\medias\MediaFacts ;
 use oihana\medias\MediaThumbnailer ;
 use oihana\medias\Storages ;
@@ -367,6 +369,38 @@ final class MediaEmbedRecorderTest extends TestCase
 
             $this->assertSame( [ '.' , '..' ] , scandir( $directory . '/storage' ) , 'nothing is stored' ) ;
             $this->assertSame( MediaRejection::THUMBNAIL , $this->checked( $recorder , self::VIDEOS , self::PAGE , __FILE__ )->reason ) ;
+        }
+        finally
+        {
+            deleteDirectory( $directory ) ;
+        }
+    }
+
+    public function testThePictureSentWithAnAddressIsKeptWithTheMedia() :void
+    {
+        $directory = sys_get_temp_dir() . '/media-embed-record-' . bin2hex( random_bytes( 6 ) ) ;
+        $picture   = $directory . '/picture.png' ;
+
+        mkdir( $directory . '/storage' , 0700 , true ) ;
+        file_put_contents( $picture , base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' ) ) ;
+
+        try
+        {
+            $storage  = new DiskStorage( $directory . '/storage' ) ;
+            $recorder = $this->recorder( thumbnailer : new MediaThumbnailer( new Storages( [ 'disk' => $storage ] ) ) ) ;
+
+            $this->answer() ;
+
+            $recorder->record( self::VIDEOS , self::PAGE , MediaProvenance::UPLOADED , thumbnail : $picture ) ;
+
+            $record     = $this->model->records[ 0 ] ?? [] ;
+            $companions = MediaCompanion::of( (object) $record ) ;
+
+            $this->assertSame( 'disk' , $record[ MediaProp::STORAGE ] ?? null , 'where its picture is kept' ) ;
+            $this->assertCount( 1 , $companions ) ;
+            $this->assertSame( [ MediaCompanionRole::THUMBNAIL , 1 , 1 ] , [ $companions[ 0 ]->role , $companions[ 0 ]->width , $companions[ 0 ]->height ] ) ;
+            $this->assertTrue( $storage->has( $companions[ 0 ]->sha256 ) ) ;
+            $this->assertFileExists( $picture , 'neither moved nor removed' ) ;
         }
         finally
         {

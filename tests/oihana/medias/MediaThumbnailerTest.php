@@ -235,6 +235,19 @@ final class MediaThumbnailerTest extends TestCase
         $this->assertSame( [] , $this->kept() ) ;
     }
 
+    public function testAPictureThatIsMeasuredButWhosePixelsAreCutIsRefused() :void
+    {
+        $png  = (string) file_get_contents( $this->picture( 400 , 200 ) ) ;
+        $file = $this->file( substr( $png , 0 , (int) strpos( $png , 'IDAT' ) + 14 ) ) ;
+
+        $this->thumbnailer()->check( 'files' , $file ) ;
+
+        $refusal = $this->refusal( $file ) ;
+
+        $this->assertSame( [ MediaRejection::THUMBNAIL , 'The thumbnail cannot be read.' ] , [ $refusal->reason , $refusal->getMessage() ] ) ;
+        $this->assertSame( [] , $this->kept() ) ;
+    }
+
     public function testAnImageTheMediaLibraryDoesNotTakeIsRefused() :void
     {
         $file = $this->picture( 30 , 20 ) ;

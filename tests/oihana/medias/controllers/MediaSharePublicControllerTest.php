@@ -346,6 +346,28 @@ final class MediaSharePublicControllerTest extends TestCase
         new MediaSharePublicController( ControllerContainer::create() , [ MediaSharePublicController::LINKS => $this->links , MediaSharePublicController::CATALOGUES => $this->catalogues ] ) ;
     }
 
+    #[DataProvider( 'missingRegisters' )]
+    public function testTheControllerNeedsTheLinksAndTheRegisterOfTheCatalogues( string $missing ) :void
+    {
+        $init = [ MediaSharePublicController::CATALOGUES => $this->catalogues , MediaSharePublicController::LINKS => $this->links ] ;
+
+        unset( $init[ $missing ] ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'needs the links and the register of the catalogues' ) ;
+
+        new MediaSharePublicController( ControllerContainer::create() , $init ) ;
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function missingRegisters() :iterable
+    {
+        yield 'no catalogues' => [ MediaSharePublicController::CATALOGUES ] ;
+        yield 'no links'      => [ MediaSharePublicController::LINKS ] ;
+    }
+
     public function testALinkToAFolderSaysItsNameAndItsEnd() :void
     {
         $token = $this->tokenOf( $this->link( fields : [ 'name' => 'Oak Street' ] ) ) ;

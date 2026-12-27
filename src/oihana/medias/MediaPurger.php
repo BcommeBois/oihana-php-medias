@@ -163,21 +163,14 @@ final class MediaPurger
             $expired
         ) ;
 
-        foreach ( $this->catalogues->keys() as $key )
+        foreach ( $this->catalogues->values() as $catalogue )
         {
-            $catalogue = $this->catalogues->get( $key ) ;
-
-            if ( $catalogue === null )
-            {
-                continue ;
-            }
-
             $binds = [] ;
 
             $this->collect
             (
                 [
-                    equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $key , $binds , self::BIND_CATALOGUE ) ) ,
+                    equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $catalogue->key , $binds , self::BIND_CATALOGUE ) ) ,
                     mediaTrashCondition( true ) ,
                     equal( key( MediaProp::PURGE_DATE , AQL::DOC ) , AQL::NULL ) ,
                     lessThanOrEqual

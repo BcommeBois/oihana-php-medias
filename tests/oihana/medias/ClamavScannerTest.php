@@ -10,6 +10,7 @@ use oihana\medias\exceptions\MediaScannerUnavailableException ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension ;
 use PHPUnit\Framework\TestCase ;
 
 use ReflectionMethod ;
@@ -25,6 +26,11 @@ use ReflectionMethod ;
 final class ClamavScannerTest extends TestCase
 {
     /**
+     * The scheme of the files that break.
+     */
+    private const string BROKEN = 'broken' ;
+
+    /**
      * The false daemon of the test.
      */
     private ?FakeClamd $clamd = null ;
@@ -33,6 +39,13 @@ final class ClamavScannerTest extends TestCase
      * The file examined.
      */
     private string $file ;
+
+    /**
+     * The process of the daemon a test writes itself.
+     *
+     * @var resource|null
+     */
+    private $process = null ;
 
     protected function setUp() :void
     {
@@ -45,7 +58,28 @@ final class ClamavScannerTest extends TestCase
     {
         $this->clamd?->stop() ;
 
+        if ( $this->process !== null )
+        {
+            proc_terminate( $this->process ) ;
+            proc_close( $this->process ) ;
+        }
+
+        if ( file_exists( $this->file . '.ctl' ) )
+        {
+            unlink( $this->file . '.ctl' ) ;
+        }
+
         unlink( $this->file ) ;
+    }
+
+    /**
+     * The seconds the processor has worked for the tests.
+     */
+    private static function worked() :float
+    {
+        $usage = (array) getrusage() ;
+
+        return $usage[ 'ru_utime.tv_sec' ] + $usage[ 'ru_stime.tv_sec' ] + ( $usage[ 'ru_utime.tv_usec' ] + $usage[ 'ru_stime.tv_usec' ] ) / 1e6 ;
     }
 
     /**
@@ -56,6 +90,78 @@ final class ClamavScannerTest extends TestCase
         $this->clamd = new FakeClamd( $answer ) ;
 
         return new ClamavScanner( $this->clamd->address , $maxBytes , $timeout ) ;
+    }
+
+    /**
+     * A file that passes the checks, then breaks as told.
+     *
+     * @param string $breaks When it breaks : `measured`, `opened` or `read`.
+     */
+    private function broken( string $breaks ) :string
+    {
+        $wrapper = new class
+        {
+            /**
+             * The context PHP gives.
+             *
+             * @var resource|null
+             */
+            public $context ;
+
+            public static string $breaks = '' ;
+
+            public function stream_close() :void
+            {
+            }
+
+            public function stream_eof() :bool
+            {
+                return false ;
+            }
+
+            public function stream_open() :bool
+            {
+                return self::$breaks !== 'opened' ;
+            }
+
+            public function stream_read() :false
+            {
+                return false ;
+            }
+
+            /**
+             * Only the checks ask quietly : the measure does not.
+             *
+             * @return array{mode: int, size: int}|false
+             */
+            public function url_stat( string $path , int $flags ) :array|false
+            {
+                return self::$breaks === 'measured' && ( $flags & STREAM_URL_STAT_QUIET ) === 0 ? false : [ 'mode' => 0100644 , 'size' => 24 ] ;
+            }
+        } ;
+
+        $wrapper::$breaks = $breaks ;
+
+        stream_wrapper_register( self::BROKEN , $wrapper::class ) ;
+
+        return self::BROKEN . '://plan' ;
+    }
+
+    /**
+     * The examiner, over a daemon of its own.
+     *
+     * @param string $code What the daemon runs : `$argv[ 1 ]` is the address of a socket it may take, `$argv[ 2 ]` the process of the
+     *                     test. It says its address first, on a line, once it listens.
+     */
+    private function daemon( string $code ) :ClamavScanner
+    {
+        $process = proc_open( [ PHP_BINARY , '-r' , $code , '--' , 'unix://' . $this->file . '.ctl' , (string) getmypid() ] , [ 1 => [ 'pipe' , 'w' ] ] , $pipes ) ;
+
+        $this->assertIsResource( $process ) ;
+
+        $this->process = $process ;
+
+        return new ClamavScanner( trim( (string) fgets( $pipes[ 1 ] ) ) , timeout : 10 ) ;
     }
 
     /**
@@ -168,6 +274,68 @@ final class ClamavScannerTest extends TestCase
     }
 
     /**
+     * 🔑 A daemon that takes no more of the file still says why : its answer is waited for, and the file is not sent again and
+     * again meanwhile. The daemon speaks by datagrams : a piece of the file, too long for one, never leaves.
+     */
+    public function testTheAnswerOfADaemonThatTakesNoMoreIsWaitedFor() :void
+    {
+        file_put_contents( $this->file , random_bytes( 5000000 ) ) ;
+
+        $scanner = $this->daemon( <<<'PHP'
+            $socket = stream_socket_server( 'udp://127.0.0.1:0' , flags : STREAM_SERVER_BIND ) ;
+
+            echo 'udp://' . stream_socket_get_name( $socket , false ) . "\n" ;
+
+            stream_socket_recvfrom( $socket , 64 , 0 , $caller ) ;
+            usleep( 500000 ) ;
+            stream_socket_sendto( $socket , "INSTREAM size limit exceeded. ERROR\0" , 0 , $caller ) ;
+            PHP ) ;
+
+        $before = self::worked() ;
+        $scan   = $scanner->scan( $this->file ) ;
+
+        $this->assertSame( [ 'unexamined' , ClamavScanner::TOO_LARGE ] , [ $scan->verdict , $scan->threat ] ) ;
+        $this->assertLessThan( 0.25 , self::worked() - $before , 'it sleeps while it waits' ) ;
+    }
+
+    /**
+     * The signal comes once the file is sent, while the answer is waited for.
+     */
+    #[RequiresPhpExtension( 'pcntl' )]
+    public function testASignalDoesNotBreakAnExaminationOff() :void
+    {
+        $received = 0 ;
+        $async    = pcntl_async_signals( true ) ;
+
+        pcntl_signal( SIGUSR1 , static function() use ( &$received ) :void { $received++ ; } ) ;
+
+        try
+        {
+            $scan = $this->daemon( <<<'PHP'
+                $server = stream_socket_server( $argv[ 1 ] ) ;
+
+                echo $argv[ 1 ] . "\n" ;
+
+                $client = stream_socket_accept( $server , 60 ) ;
+
+                stream_get_contents( $client , strlen( "zINSTREAM\0" ) + 4 + 24 + 4 ) ; // the command, the length of the file, the file, its end
+                usleep( 200000 ) ;
+                posix_kill( (int) $argv[ 2 ] , SIGUSR1 ) ;
+                usleep( 200000 ) ;
+                fwrite( $client , "stream: OK\0" ) ;
+                PHP )->scan( $this->file ) ;
+        }
+        finally
+        {
+            pcntl_signal( SIGUSR1 , SIG_DFL ) ;
+            pcntl_async_signals( $async ) ;
+        }
+
+        $this->assertSame( 1 , $received ) ;
+        $this->assertTrue( $scan->isClean() ) ;
+    }
+
+    /**
      * 🔑 Without the last piece, a length of zero, the daemon never gives a verdict on what it received.
      */
     public function testAFileThatChangesIsNeverSentWhole() :void
@@ -239,6 +407,42 @@ final class ClamavScannerTest extends TestCase
         $this->expectException( FileException::class ) ;
 
         $this->scanner( 'stream: OK' )->scan( $this->file . '-gone' ) ;
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function breaks() :array
+    {
+        return
+        [
+            'gone before it is measured' => [ 'measured' , 'The size of the file to examine cannot be read.' ] ,
+            'gone before it is opened'   => [ 'opened'   , 'The file to examine cannot be opened.'           ] ,
+            'a disk that fails'          => [ 'read'     , 'The file to examine cannot be read whole.'       ] ,
+        ] ;
+    }
+
+    /**
+     * 🔑 The daemon would say that all is well : the file is not clean for all that.
+     */
+    #[DataProvider( 'breaks' )]
+    public function testAFileThatCannotBeReadIsNotClean( string $breaks , string $message ) :void
+    {
+        $scanner = $this->scanner( 'stream: OK' ) ;
+
+        try
+        {
+            @$scanner->scan( $this->broken( $breaks ) ) ;
+            $this->fail( 'The file cannot be examined.' ) ;
+        }
+        catch ( FileException $error )
+        {
+            $this->assertSame( $message , $error->getMessage() ) ;
+        }
+        finally
+        {
+            stream_wrapper_unregister( self::BROKEN ) ;
+        }
     }
 
     public function testTheVersionIsThatOfTheDaemon() :void

@@ -319,6 +319,35 @@ final class MediaRelationTraitTest extends TestCase
         $this->assertSame( [ 'name' => 'bare' ] , $list->category[ 3 ] ) ;
     }
 
+    /**
+     * A count, or a row that is no record, is left as it is, and the records beside it get their copies.
+     */
+    public function testWhatIsNoRecordIsLeftAsItIs() :void
+    {
+        $shop = (object) [ '_key' => '12' , 'cover' => self::image() ] ;
+        $init = [] ;
+        $list = [ 3 , null , $shop , 'text' ] ;
+
+        new ReflectionMethod( ShopsMediaController::class , 'afterModelCall' )->invokeArgs( $this->controller() , [ $this->request() , &$init , &$list ] ) ;
+
+        $this->assertSame( [ 3 , null , $shop , 'text' ] , $list ) ;
+        $this->assertCount( 1 , (array) ( $shop->cover->thumbnail ?? [] ) ) ;
+    }
+
+    /**
+     * What is no media in a list tells no name to hide : it stays, and what is not public goes all the same.
+     */
+    public function testWhatIsNoMediaInAListOfAnOpenCatalogueIsLeftAsItIs() :void
+    {
+        $shop = (object) [ '_key' => '12' , 'photos' => [ null , self::image( 'posters' ) , self::image() ] ] ;
+
+        $this->after( $this->controller( open : [ 'posters' ] ) , [ $shop ] ) ;
+
+        $this->assertCount( 2 , $shop->photos ) ;
+        $this->assertNull( $shop->photos[ 0 ] ) ;
+        $this->assertSame( 'photos' , $shop->photos[ 1 ]->catalogue ?? null ) ;
+    }
+
     public function testThePathOfAFieldThatHoldsNoRecordIsLeftAsItIs() :void
     {
         $record = static fn() :stdClass => (object) [ '_key' => '1' , 'category' => 'tea' , 'report' => null , 'tags' => [] ] ;
@@ -395,6 +424,14 @@ final class MediaRelationTraitTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         $this->controller( mediaObject : '' ) ;
+    }
+
+    public function testTheAddressOfThePublicRouteIsAText() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'the address of their public route must be a text' ) ;
+
+        $this->controller( publicUrl : '' ) ;
     }
 
     public function testTheFieldsAreAListOfNames() :void

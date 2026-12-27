@@ -2,12 +2,18 @@
 
 namespace tests\oihana\medias\controllers ;
 
+use Closure ;
+use InvalidArgumentException ;
+use LogicException ;
 use ReflectionClass ;
 use ReflectionMethod ;
+use ReflectionProperty ;
 
 use oihana\arango\enums\Arango ;
 use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\auth\enums\Capability ;
 use oihana\auth\enums\CapabilityAction ;
+use oihana\controllers\enums\ControllerParam ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\files\storage\DiskStorage ;
 use oihana\medias\Catalogue ;
@@ -746,5 +752,64 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertFalse( $upload( [ 'catalogue.posters' , 'upload.posters' ] ) ) ;
         $this->assertTrue ( $upload( [ 'catalogue.posters' , 'upload.posters' , 'publish.posters' ] ) ) ;
         $this->assertFalse( $upload( [ 'catalogue.posters' , 'publish.posters' ] ) , 'publishing is not sending' ) ;
+    }
+
+    /**
+     * The container holds the files sent by the share links, the option names their service.
+     */
+    public function testReadsTheFilesThatWaitInTheContainer() :void
+    {
+        $source     = $this->receiving( self::MANAGER ) ;
+        $kept       = static fn( string $property ) :mixed => new ReflectionProperty( MediaFoldersController::class , $property )->getValue( $source ) ;
+        $controller = new MediaFoldersController
+        (
+            ControllerContainer::create
+            ([
+                CapabilityEnforcerInterface::class => $kept( 'capabilityEnforcer' ) ,
+                MediaDeposits::class               => $kept( 'deposits' ) ,
+            ]) ,
+            [
+                ControllerParam::CAPABILITIES       => [ Capability::OBJECT => '/medias' ] ,
+                MediaFoldersController::CATALOGUES  => $kept( 'catalogues' ) ,
+                MediaFoldersController::DEPOSITS    => MediaDeposits::class ,
+                MediaFoldersController::FOLDERS     => $kept( 'folders' ) ,
+                MediaFoldersController::LINKS       => $kept( 'links' ) ,
+                MediaFoldersController::USERS_MODEL => $this->usersStub( false ) ,
+            ]
+        ) ;
+
+        $this->assertSame( [ 100 => 2 ] , $this->pending( $controller , new MediaFolder( [ '_key' => '100' , 'catalogue' => 'posters' ] ) ) ) ;
+    }
+
+    public function testTheControllerNeedsTheTreeOfTheFolders() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'needs the tree of the folders' ) ;
+
+        new MediaFoldersController( ControllerContainer::create() , [ MediaFoldersController::CATALOGUES => new Catalogues() ] ) ;
+    }
+
+    /**
+     * Without the shares, nobody would hold the folder once closed.
+     */
+    public function testNoFolderIsClosedWithoutTheShares() :void
+    {
+        $controller = $this->controller( self::MANAGER ) ;
+        $request    = new ServerRequestFactory()->createServerRequest( 'PATCH' , '/medias/folders/101' )->withAttribute( RequestAttribute::USER_ID , 'u42' )->withParsedBody( [ 'closed' => true ] ) ;
+
+        new ReflectionProperty( MediaFoldersController::class , 'folders' )->setValue( $controller , new MediaFolders( $this->folders , $this->records , static fn( Closure $work ) :mixed => $work() ) ) ;
+
+        try
+        {
+            $controller->patch( $request , new SlimResponse() , [ 'id' => '101' ] ) ;
+
+            $this->fail( 'The folder is closed.' ) ;
+        }
+        catch ( LogicException $exception )
+        {
+            $this->assertStringContainsString( 'needs the shares, and a user, to close a folder' , $exception->getMessage() ) ;
+        }
+
+        $this->assertNull( $this->folder( '101' )[ MediaProp::CLOSED ] ?? null ) ;
     }
 }

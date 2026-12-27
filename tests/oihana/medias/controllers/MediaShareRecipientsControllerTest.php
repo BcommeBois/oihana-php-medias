@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias\controllers ;
 
+use InvalidArgumentException ;
 use ReflectionClass ;
 
 use oihana\auth\CapabilityEnforcerInterface ;
@@ -52,6 +53,13 @@ final class MediaShareRecipientsControllerTest extends TestCase
     private const array READER = [ 'catalogue.posters' ] ;
 
     /**
+     * The rows the models return before the users and the roles ; none by default.
+     *
+     * @var list<mixed>
+     */
+    private array $strays = [] ;
+
+    /**
      * Asks the directory.
      *
      * @param list<string>          $granted The capabilities of the caller.
@@ -92,6 +100,7 @@ final class MediaShareRecipientsControllerTest extends TestCase
 
         $users->method( 'list' )->willReturn
         ([
+            ...$this->strays ,
             (object) [ '_key' => self::USER , 'givenName' => 'Lea'  , 'familyName' => 'Dubois'  , 'status' => 'active'   ] ,
             (object) [ '_key' => '4710'     , 'givenName' => 'Léa'  , 'familyName' => 'Martin'  , 'status' => 'active'   ] ,
             (object) [ '_key' => '4711'     , 'givenName' => 'Paul' , 'familyName' => 'Martin'  , 'status' => 'active'   ] ,
@@ -103,6 +112,7 @@ final class MediaShareRecipientsControllerTest extends TestCase
 
         $roles->method( 'list' )->willReturn
         ([
+            ...$this->strays ,
             (object) [ '_key' => 'r1' , 'name' => 'superadmin' , 'alternateName' => (object) [ 'fr' => 'Super administrateur' ] ] ,
             (object) [ '_key' => 'r2' , 'name' => 'sellers'    , 'alternateName' => (object) [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] , 'color' => '#F97316' ] ,
             (object) [ '_key' => 'r3' , 'name' => 'admin'      , 'alternateName' => null ] ,
@@ -254,5 +264,23 @@ final class MediaShareRecipientsControllerTest extends TestCase
     {
         $this->assertSame( 403 , $this->ask( [] , [ 'search' => 'lea' ] )->getStatusCode() ) ;
         $this->assertSame( 200 , $this->ask( [ 'closed.admin' ] , [ 'search' => 'lea' ] )->getStatusCode() ) ;
+    }
+
+    public function testARowThatIsNoRecordIsNoRecipient() :void
+    {
+        $this->strays = [ null , 'admin' ] ;
+
+        $result = self::found( $this->ask( self::SENDER , [ 'search' => 'in' ] ) ) ;
+
+        $this->assertSame( [ '4710' , '4711' , 'r3' ] , array_column( $result , '_key' ) , 'the users and the roles beside are found' ) ;
+        $this->assertCount( 3 , $result ) ;
+    }
+
+    public function testTheDirectoryNeedsTheRoles() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'needs the model of the roles' ) ;
+
+        new MediaShareRecipientsController( ControllerContainer::create() , [ MediaShareRecipientsController::CATALOGUES => new Catalogues() ] ) ;
     }
 }

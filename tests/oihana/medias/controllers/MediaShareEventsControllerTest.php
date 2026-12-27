@@ -6,11 +6,15 @@ use InvalidArgumentException ;
 use ReflectionClass ;
 
 use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\auth\enums\Capability ;
 use oihana\auth\enums\CapabilityAction ;
+use oihana\controllers\enums\ControllerParam ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\medias\controllers\MediaShareEventsController ;
 use oihana\medias\MediaShareEvents ;
+use oihana\medias\MediaShareLinks ;
 use oihana\medias\MediaShareRights ;
+use oihana\medias\MediaShares ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
@@ -156,15 +160,7 @@ final class MediaShareEventsControllerTest extends TestCase
         $reflection = new ReflectionClass( MediaShareEventsController::class ) ;
         $controller = $reflection->newInstanceWithoutConstructor() ;
 
-        $enforcer = $this->createStub( CapabilityEnforcerInterface::class ) ;
-
-        $enforcer->method( 'has' )->willReturnCallback
-        (
-            fn( string $userId , string $object , string $capability , string $prefix = CapabilityAction::PARAM ) :bool =>
-                $userId === 'u42' && $object === '/medias' && $prefix === CapabilityAction::PARAM && in_array( $capability , $granted , true )
-        ) ;
-
-        $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
+        $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $this->enforcer( $granted ) ) ;
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
         $reflection->getProperty( 'events'             )->setValue( $controller , $this->events ) ;
@@ -173,6 +169,24 @@ final class MediaShareEventsControllerTest extends TestCase
         $reflection->getProperty( 'shares'             )->setValue( $controller , $this->shares ) ;
 
         return $this->withAccounts( $controller ) ;
+    }
+
+    /**
+     * Grants the given capabilities on `/medias` to the user `u42`.
+     *
+     * @param list<string> $granted
+     */
+    private function enforcer( array $granted ) :CapabilityEnforcerInterface
+    {
+        $enforcer = $this->createStub( CapabilityEnforcerInterface::class ) ;
+
+        $enforcer->method( 'has' )->willReturnCallback
+        (
+            fn( string $userId , string $object , string $capability , string $prefix = CapabilityAction::PARAM ) :bool =>
+                $userId === 'u42' && $object === '/medias' && $prefix === CapabilityAction::PARAM && in_array( $capability , $granted , true )
+        ) ;
+
+        return $enforcer ;
     }
 
     /**
@@ -219,6 +233,43 @@ final class MediaShareEventsControllerTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         new MediaShareEventsController( ControllerContainer::create() , [ MediaShareEventsController::CATALOGUES => $this->catalogues , MediaShareEventsController::LINKS => $this->links , MediaShareEventsController::SHARES => $this->shares ] ) ;
+    }
+
+    /**
+     * The container holds the journal, the links and the shares, the options name their services.
+     */
+    public function testReadsItsServicesInTheContainer() :void
+    {
+        $controller = new MediaShareEventsController
+        (
+            ControllerContainer::create
+            ([
+                CapabilityEnforcerInterface::class => $this->enforcer( self::READER ) ,
+                MediaShareEvents::class            => $this->events ,
+                MediaShareLinks::class             => $this->links ,
+                MediaShares::class                 => $this->shares ,
+            ]) ,
+            [
+                ControllerParam::CAPABILITIES           => [ Capability::OBJECT => '/medias' ] ,
+                MediaShareEventsController::CATALOGUES  => $this->catalogues ,
+                MediaShareEventsController::EVENTS      => MediaShareEvents::class ,
+                MediaShareEventsController::LINKS       => MediaShareLinks::class ,
+                MediaShareEventsController::SHARES      => MediaShares::class ,
+                MediaShareEventsController::USERS_MODEL => $this->usersStub( false ) ,
+            ]
+        ) ;
+
+        $request  = new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/shares/links/9001/events' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+        $response = $controller->link( $request , new SlimResponse() , [ 'id' => '9001' ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        $json = json_decode( (string) $response->getBody() , true ) ;
+        $json = is_array( $json ) ? $json : [] ;
+
+        $this->assertSame( [ 200 , [ 'fileDownloaded' , 'linkOpened' ] ] , [ $response->getStatusCode() , self::kinds( $json ) ] ) ;
+        $this->assertSame( [ '_key' => '9001' , 'name' => 'Notary' ] , self::first( $json )[ 'link' ] ?? null ) ;
+        $this->assertSame( [ '_key' => '200'  , 'name' => 'Decks'  ] , self::first( $json )[ 'folder' ] ?? null ) ;
     }
 
     public function testTheAuthorReadsTheJournalOfHisLinkWithoutTheAddresses() :void
@@ -367,6 +418,31 @@ final class MediaShareEventsControllerTest extends TestCase
             $named ,
             'the closed folder and its own links keep their names ; a folder it holds, and a link made on it before, their key alone'
         ) ;
+    }
+
+    /**
+     * The line of a file read under a share has no link ; a link made on a file is told by its key alone.
+     */
+    public function testWhoAdministersTheClosedFoldersReadsNoNameOfALinkMadeOnAFile() :void
+    {
+        $this->enter( self::OTHER_USER ) ;
+
+        $deck  = $this->shares->object( 'media' , '100042' ) ;
+        $media = (object) [ '_key' => '100042' , 'catalogue' => 'posters' , 'ancestors' => [ '200' , '220' ] ] ;
+        $link  = $this->link( 'media' , '100042' , [ 'name' => 'Appraiser' ] , self::OTHER_USER ) ;
+
+        $this->assertIsObject( $deck ) ;
+
+        $this->clock += 60 ;
+        $this->events->write( 'fileDownloaded' , $link , $media , $media , '192.0.2.1' ) ;
+
+        $this->clock += 60 ;
+        $this->events->writeOf( 'fileRead' , self::OTHER_USER , $media , '192.0.2.8' ) ;
+
+        [ $status , $json ] = $this->ask( 'folder' , self::ADMIN , '220' ) ;
+
+        $this->assertSame( [ 200 , [ 'fileRead' , 'fileDownloaded' ] ] , [ $status , self::kinds( $json ) ] ) ;
+        $this->assertSame( [ null , [ '_key' => MediaShareRights::keyOf( $link ) ] ] , array_column( (array) ( $json[ 'result' ] ?? [] ) , 'link' ) ) ;
     }
 
     public function testTheJournalOfAFolderNamesWhoReadAFileButNeverTheCaller() :void

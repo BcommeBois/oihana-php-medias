@@ -15,6 +15,8 @@ use oihana\medias\controllers\MediasController ;
 use oihana\medias\MediaRecorder ;
 use oihana\medias\Storages ;
 
+use org\schema\constants\Schema ;
+
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations ;
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
@@ -25,6 +27,8 @@ use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
 use tests\oihana\medias\MediaRecordsModel ;
+
+use function oihana\medias\helpers\mediaTrashCondition ;
 
 /**
  * Tests of {@see MediasController} : every query keeps only the media of the catalogues the caller may read.
@@ -166,6 +170,18 @@ final class MediasControllerTest extends TestCase
         $init = $this->prepare( $this->controller() , $this->request() , [ Arango::CONDITIONS => [ 'doc.trashed != null' ] ] ) ;
 
         $this->assertSame( [ 'doc.trashed != null' , self::CONDITION , self::OPEN ] , $init[ Arango::CONDITIONS ] ) ;
+    }
+
+    public function testEveryMediaOfTheTrashTellsWhenItGoes() :void
+    {
+        $result = [ null , '1' , (object) [ Schema::_KEY => '2' , 'catalogue' => 'posters' , 'trashed' => '2027-01-02T10:00:00Z' ] ] ;
+        $init   = [ Arango::CONDITIONS => [ mediaTrashCondition( true ) ] ] ;
+
+        new ReflectionClass( MediasController::class )->getMethod( 'afterModelCall' )->invokeArgs( $this->controller() , [ $this->request() , &$init , &$result ] ) ;
+
+        $this->assertSame( [ null , '1' ] , array_slice( $result , 0 , 2 ) , 'a row that is no media is left as it is' ) ;
+        $this->assertIsObject( $result[ 2 ] ) ;
+        $this->assertSame( '2027-02-01T10:00:00Z' , $result[ 2 ]->purgeDate ?? null , 'thirty days after' ) ;
     }
 
     public function testTheRuleIsAddedOnce() :void

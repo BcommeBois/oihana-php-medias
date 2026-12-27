@@ -250,6 +250,66 @@ final class MediaClosedNotifierTest extends TestCase
         $this->assertStringContainsString( '|Lea Dubois a vidé le dossier « Contracts » : 1 fichier est à la corbeille. Vous pouvez encore le restaurer.|' , $this->texts() ) ;
     }
 
+    public function testALinkGivenIsToldToTheOthersWithItsEnd() :void
+    {
+        $this->notifier()->notifyLink( MediaClosedChange::LINK_ADDED , 'Contracts' , $this->managers() , '73005' , 'jane.doe@example.org' , '2027-01-20T08:00:00Z' ) ;
+
+        $this->assertCount( 1 , $this->sent , 'neither Lea, who gave it, nor Zoe, who has no address' ) ;
+        $this->assertSame( 'paul@example.org' , $this->sent[ 0 ]->getTo()[ 0 ]->getAddress() ) ;
+        $this->assertSame( 'jane.doe@example.org a maintenant accès à « Contracts »' , $this->sent[ 0 ]->getSubject() ) ;
+
+        $parts = explode( '|' , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
+
+        $this->assertSame( [ 'Paul Martin' , 'Lea Dubois' , 'Contracts' ] , array_slice( $parts , 0 , 3 ) ) ;
+        $this->assertSame( 'Lea Dubois a donné accès au dossier « Contracts » à une personne extérieure : jane.doe@example.org.' , $parts[ 3 ] ) ;
+        $this->assertStringStartsWith( 'https://app.example.org/shared/90' , $parts[ 4 ] ) ;
+        $this->assertSame( 'Son lien fonctionne jusqu’au 20 janvier 2027.' , $parts[ 6 ] ) ;
+        $this->assertSame( 'Vous recevez ce courriel car vous êtes responsable de ce dossier.' , $parts[ 7 ] ) ;
+        $this->assertSame( $this->sent[ 0 ]->getSubject() , $parts[ 8 ] ) ;
+    }
+
+    public function testALinkTakenBackByWhoDoesNotReadTheFolderIsToldToAll() :void
+    {
+        $this->notifier()->notifyLink( MediaClosedChange::DEPOSIT_REMOVED , 'Contracts' , $this->managers() , '73006' , 'jane.doe@example.org' ) ;
+
+        $this->assertSame( [ 'paul@example.org' , 'lea@example.org' ] , array_map( static fn( Email $mail ) :string => $mail->getTo()[ 0 ]->getAddress() , $this->sent ) ) ;
+
+        foreach ( $this->sent as $mail )
+        {
+            $parts = explode( '|' , (string) $mail->getHtmlBody() ) ;
+
+            $this->assertSame( 'jane.doe@example.org ne peut plus déposer de fichiers dans « Contracts »' , $mail->getSubject() ) ;
+            $this->assertStringStartsWith( 'Max Petit a retiré le lien ' , $parts[ 3 ] ) ;
+            $this->assertSame( '' , $parts[ 6 ] , 'no end is told' ) ;
+            $this->assertStringEndsWith( 'Max Petit l’administre, mais ne peut pas voir ses fichiers.' , $parts[ 7 ] ) ;
+        }
+    }
+
+    public function testALinkOfTheOnlyOneWhoManagesTheFolderIsToldToNobody() :void
+    {
+        $alone = array_values( array_filter( $this->managers() , static fn( object $share ) :bool => ( $share->{ Schema::_TO } ?? null ) === 'users/4711' ) ) ;
+
+        $this->assertCount( 1 , $alone ) ;
+
+        $this->notifier()->notifyLink( MediaClosedChange::LINK_ADDED , 'Contracts' , $alone , '4711' , 'jane.doe@example.org' ) ;
+
+        $this->assertSame( [] , $this->sent ) ;
+        $this->assertSame( [] , $this->logged ) ;
+    }
+
+    public function testTheMailsOfALinkWaitForTheResponseWhenTheyCan() :void
+    {
+        $afterResponse = new LaterTasks() ;
+
+        $this->notifier( afterResponse : $afterResponse )->notifyLink( MediaClosedChange::LINK_RESUMED , 'Contracts' , $this->managers() , '73005' , 'jane.doe@example.org' ) ;
+
+        $this->assertSame( [] , $this->sent ) ;
+
+        $afterResponse->run() ;
+
+        $this->assertCount( 1 , $this->sent ) ;
+    }
+
     public function testAMailThatFailsIsLoggedOnly() :void
     {
         $this->notifier( true )->notify( MediaClosedChange::EMPTIED , 'Contracts' , $this->managers() , '73005' , count : 3 ) ;

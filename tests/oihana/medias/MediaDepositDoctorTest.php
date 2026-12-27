@@ -14,6 +14,7 @@ use PharData ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension ;
 use PHPUnit\Framework\TestCase ;
 
 use function oihana\files\deleteDirectory ;
@@ -155,6 +156,36 @@ final class MediaDepositDoctorTest extends TestCase
         $this->scanner->error = new MediaScannerUnavailableException( 'Too many calls.' ) ;
 
         $this->assertCount( 4 , $this->doctor()->alerts() ) ;
+    }
+
+    /**
+     * A file cut would be examined as another one : it is not. A process may write no more than its limit, as on a full disk.
+     */
+    #[RequiresPhpExtension( 'pcntl' )]
+    public function testATestFileThatCannotBeWrittenIsToldAndNotExamined() :void
+    {
+        $doctor = $this->doctor() ;
+        $before = glob( sys_get_temp_dir() . '/media-scan-*' ) ;
+        $limits = (array) posix_getrlimit( POSIX_RLIMIT_FSIZE ) ;
+
+        [ $soft , $hard ] = array_map( static fn( mixed $limit ) :int => is_int( $limit ) ? $limit : POSIX_RLIMIT_INFINITY , $limits ) ;
+
+        pcntl_signal( SIGXFSZ , SIG_IGN ) ;
+        posix_setrlimit( POSIX_RLIMIT_FSIZE , 10 , $hard ) ;
+
+        try
+        {
+            $alerts = @$doctor->alerts() ;
+        }
+        finally
+        {
+            posix_setrlimit( POSIX_RLIMIT_FSIZE , $soft , $hard ) ;
+            pcntl_signal( SIGXFSZ , SIG_DFL ) ;
+        }
+
+        $this->assertSame( array_fill( 0 , 4 , 'The examiner of the files sent by the share links cannot be checked : The temporary file cannot be written.' ) , $alerts ) ;
+        $this->assertSame( [] , $this->scanner->files ) ;
+        $this->assertSame( $before , glob( sys_get_temp_dir() . '/media-scan-*' ) , 'nothing is left' ) ;
     }
 
     public function testFilesThatWaitTooLongAreTold() :void

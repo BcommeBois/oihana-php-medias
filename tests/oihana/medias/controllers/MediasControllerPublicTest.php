@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias\controllers ;
 
+use InvalidArgumentException ;
 use ReflectionProperty ;
 
 use oihana\arango\enums\Arango ;
@@ -29,6 +30,7 @@ use oihana\medias\Storages ;
 use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
 
@@ -588,6 +590,65 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
 
         $this->assertSame( 404 , $this->link( $leaflet , [ 'catalogue.posters' ] )->getStatusCode() , 'a media the caller cannot read' ) ;
         $this->assertSame( 503 , $this->link( $leaflet , links : new MediaLinks() )->getStatusCode() , 'no secret' ) ;
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>}>
+     */
+    public static function unreadableLinks() :array
+    {
+        return
+        [
+            'several sizes'           => [ [ 'size'    => [ 'thumb' ] ] ] ,
+            'a size that is a number' => [ [ 'size'    => 8           ] ] ,
+            'an end that is a number' => [ [ 'expires' => 1799740800  ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    #[DataProvider( 'unreadableLinks' )]
+    public function testTheSizeAndTheEndOfALinkAreTexts( array $body ) :void
+    {
+        $response = $this->link( $this->record( 'gallery' , $this->png() ) , body : $body ) ;
+
+        $this->assertSame( 422 , $response->getStatusCode() ) ;
+        $this->assertStringContainsString( 'The size and the expiry of a link must be texts.' , (string) $response->getBody() ) ;
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, string}>
+     */
+    public static function wrongOptions() :array
+    {
+        return
+        [
+            'an empty address'           => [ [ MediasController::PUBLIC_URL     => ''    ] , 'The address of the public route of the media must be a text.' ] ,
+            'an address that is no text' => [ [ MediasController::PUBLIC_URL     => 8     ] , 'The address of the public route of the media must be a text.' ] ,
+            'a duration below zero'      => [ [ MediasController::PUBLIC_MAX_AGE => -1    ] , 'How long a published file is kept must be a number of seconds.' ] ,
+            'a duration that is a text'  => [ [ MediasController::PUBLIC_MAX_AGE => '600' ] , 'How long a published file is kept must be a number of seconds.' ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    #[DataProvider( 'wrongOptions' )]
+    public function testTheOptionsOfThePublicRouteAreChecked( array $options , string $message ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( $message ) ;
+
+        new MediasController( ControllerContainer::create() , [ MediasController::CATALOGUES => $this->catalogues , ...$options ] ) ;
+    }
+
+    public function testWithoutAResponseNoPublicFileIsRead() :void
+    {
+        $key = $this->record( 'leaflets' , $this->pdf() , true ) ;
+
+        $this->assertSame( 200 , $this->file( $key )->getStatusCode() ) ;
+        $this->assertNull( $this->publicController()->file( $this->request( 'GET' , '/files/' . $key , null ) , null , [ 'id' => $key ] ) ) ;
     }
 
     public function testWithoutASecretNoLinkOpens() :void

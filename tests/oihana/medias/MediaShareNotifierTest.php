@@ -232,6 +232,19 @@ final class MediaShareNotifierTest extends TestCase
         $this->assertSame( [ 'failed' , 'failed' ] , array_values( array_column( $this->edges->edges , 'mailStatus' ) ) ) ;
     }
 
+    public function testNoMailLeavesForAShareWithoutItsKey() :void
+    {
+        $share = $this->share( 'folder' , '200' , 'user' , '4711' ) ;
+        $key   = $share->_key ;
+
+        $share->_key = null ;
+
+        $this->assertFalse( $this->notifier()->notify( $share ) ) ;
+        $this->assertSame( [] , $this->sent ) ;
+        $this->assertSame( [] , $this->logged ) ;
+        $this->assertArrayNotHasKey( 'mailStatus' , $this->edges->edges[ $key ] ) ;
+    }
+
     public function testAMailThatDoesNotLeaveIsLoggedAndKeepsNoDate() :void
     {
         $share = $this->share( 'folder' , '200' , 'user' , '4711' ) ;

@@ -6,11 +6,16 @@ use InvalidArgumentException ;
 use ReflectionClass ;
 
 use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\auth\enums\Capability ;
 use oihana\auth\enums\CapabilityAction ;
+use oihana\controllers\enums\ControllerParam ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\medias\controllers\MediaDepositsController ;
 use oihana\medias\enums\MediaDepositCan ;
+use oihana\medias\MediaDepositExaminer ;
+use oihana\medias\MediaDeposits ;
 use oihana\medias\MediaScan ;
+use oihana\medias\MediaShares ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
@@ -99,15 +104,8 @@ final class MediaDepositsControllerTest extends TestCase
     {
         $reflection = new ReflectionClass( MediaDepositsController::class ) ;
         $controller = $reflection->newInstanceWithoutConstructor() ;
-        $enforcer   = $this->createStub( CapabilityEnforcerInterface::class ) ;
 
-        $enforcer->method( 'has' )->willReturnCallback
-        (
-            static fn( string $userId , string $object , string $capability , string $prefix = CapabilityAction::PARAM ) :bool =>
-                $userId === 'u42' && $object === '/medias' && $prefix === CapabilityAction::PARAM && in_array( $capability , $granted , true )
-        ) ;
-
-        $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
+        $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $this->enforcer( $granted ) ) ;
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
         $reflection->getProperty( 'deposits'           )->setValue( $controller , $this->open ? $this->room() : null ) ;
@@ -116,6 +114,24 @@ final class MediaDepositsControllerTest extends TestCase
         $reflection->getProperty( 'shares'             )->setValue( $controller , $this->shares ) ;
 
         return $this->withAccounts( $controller , $m2m ) ;
+    }
+
+    /**
+     * Grants the given capabilities on `/medias` to the user `u42`.
+     *
+     * @param list<string> $granted
+     */
+    private function enforcer( array $granted ) :CapabilityEnforcerInterface
+    {
+        $enforcer = $this->createStub( CapabilityEnforcerInterface::class ) ;
+
+        $enforcer->method( 'has' )->willReturnCallback
+        (
+            static fn( string $userId , string $object , string $capability , string $prefix = CapabilityAction::PARAM ) :bool =>
+                $userId === 'u42' && $object === '/medias' && $prefix === CapabilityAction::PARAM && in_array( $capability , $granted , true )
+        ) ;
+
+        return $enforcer ;
     }
 
     /**
@@ -153,6 +169,63 @@ final class MediaDepositsControllerTest extends TestCase
         $this->expectExceptionMessage( 'needs the shares' ) ;
 
         new MediaDepositsController( ControllerContainer::create() , [ MediaDepositsController::CATALOGUES => $this->catalogues ] ) ;
+    }
+
+    /**
+     * The container holds the files that wait and who looks into them, the options name their services.
+     */
+    public function testReadsItsServicesInTheContainer() :void
+    {
+        $this->enter( self::USER ) ;
+
+        $this->door = $this->depositLink( key : '220' ) ;
+
+        $this->hold() ;
+
+        $controller = new MediaDepositsController
+        (
+            ControllerContainer::create
+            ([
+                CapabilityEnforcerInterface::class => $this->enforcer( [] ) ,
+                MediaDepositExaminer::class        => $this->examiner() ,
+                MediaDeposits::class               => $this->room() ,
+                MediaShares::class                 => $this->shares ,
+            ]) ,
+            [
+                ControllerParam::CAPABILITIES        => [ Capability::OBJECT => '/medias' ] ,
+                MediaDepositsController::CATALOGUES  => $this->catalogues ,
+                MediaDepositsController::DEPOSITS    => MediaDeposits::class ,
+                MediaDepositsController::EXAMINER    => MediaDepositExaminer::class ,
+                MediaDepositsController::SHARES      => MediaShares::class ,
+                MediaDepositsController::USERS_MODEL => $this->usersStub( false ) ,
+            ]
+        ) ;
+
+        $request  = new ServerRequestFactory()->createServerRequest( 'DELETE' , '/medias/folders/220/deposits/x' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+        $response = $controller->delete( $request , new SlimResponse() , [ 'id' => '220' , 'deposit' => (string) array_key_first( $this->waiting->deposits ) ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+        $this->assertSame( 204 , $response->getStatusCode() ) ;
+        $this->assertSame( [] , $this->waiting->deposits , 'who manages the closed folder removes the file' ) ;
+    }
+
+    public function testWithoutTheFilesThatWaitNothingIsServed() :void
+    {
+        $controller = new MediaDepositsController
+        (
+            ControllerContainer::create( [ CapabilityEnforcerInterface::class => $this->enforcer( self::MANAGER ) ] ) ,
+            [
+                ControllerParam::CAPABILITIES       => [ Capability::OBJECT => '/medias' ] ,
+                MediaDepositsController::CATALOGUES => $this->catalogues ,
+                MediaDepositsController::SHARES     => $this->shares ,
+            ]
+        ) ;
+
+        $request  = new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/folders/200/deposits' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+        $response = $this->withAccounts( $controller )->list( $request , new SlimResponse() , [ 'id' => '200' ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+        $this->assertSame( 503 , $response->getStatusCode() ) ;
     }
 
     public function testWhoManagesTheFolderReadsWhatIsNotInIt() :void

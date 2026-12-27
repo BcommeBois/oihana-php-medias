@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias ;
 
+use Generator ;
 use InvalidArgumentException ;
 
 use oihana\arango\enums\Arango ;
@@ -18,6 +19,7 @@ use oihana\medias\diagnosis\StorageRoom ;
 use oihana\medias\embeds\MediaEmbeds ;
 use oihana\medias\embeds\Vimeo ;
 use oihana\medias\embeds\YouTube ;
+use oihana\medias\enums\MediaAlertConfig ;
 use oihana\medias\enums\MediaCompanionRole ;
 use oihana\medias\enums\MediaConfig ;
 use oihana\medias\enums\MediaNature ;
@@ -27,6 +29,7 @@ use oihana\medias\MediaAttacher ;
 use oihana\medias\MediaCompanion ;
 use oihana\medias\MediaDoctor ;
 use oihana\medias\MediaFolders ;
+use oihana\medias\MediaHistory ;
 use oihana\medias\MediaProperties ;
 use oihana\medias\MediaPropertyDoctor ;
 use oihana\medias\MediaPropertyReview ;
@@ -34,9 +37,13 @@ use oihana\medias\MediaPurger ;
 use oihana\medias\MediaReleaser ;
 use oihana\medias\MediaResource ;
 use oihana\medias\MediaResources ;
+use oihana\medias\MediaRoomAlerter ;
 use oihana\medias\MediaTypes ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\StreamModel ;
 
 use org\schema\constants\Schema ;
 
@@ -226,6 +233,25 @@ final class MediaDoctorTest extends TestCase
         $this->assertTrue( $this->storage->has( $picture ) ) ;
     }
 
+    public function testARecordThatCannotBeReadIsLeftOut() :void
+    {
+        $this->record( '1' , 'posters' , hash( 'sha256' , 'nowhere' ) , 7 , storage : '' ) ;
+        $this->record( '2' , 'posters' , hash( 'sha256' , 'gone' )    , 4 ) ;
+
+        $model = $this->createStubForIntersectionOfInterfaces( [ CountModel::class , ListModel::class , StreamModel::class ] ) ;
+
+        $model->method( 'stream' )->willReturnCallback( function( array $init = [] ) :Generator
+        {
+            yield null ;
+            yield 'posters' ;
+            yield from $this->model->stream( $init ) ;
+        }) ;
+
+        $diagnosis = new MediaDoctor( new Catalogues( [] ) , new Storages( [ 'disk' => $this->storage ] ) , $model )->diagnose() ;
+
+        $this->assertEquals( [ new FileIssue( '2' , 'posters' , 'disk' , hash( 'sha256' , 'gone' ) ) ] , $diagnosis->missing , 'neither what is no record, nor one that names no storage' ) ;
+    }
+
     public function testARecordWithoutItsFileIsALoss() :void
     {
         $sha256 = hash( 'sha256' , 'gone' ) ;
@@ -411,6 +437,19 @@ final class MediaDoctorTest extends TestCase
         $this->assertNull( $rooms[ 'notes' ]->share() ) ;
     }
 
+    public function testTheRecordsWithoutACatalogueTakeNoRoom() :void
+    {
+        $this->record( '1' , 'posters' , $this->store( 'spring fair' ) , 11 ) ;
+
+        $this->model->records[] = [ Schema::_KEY => '2' , Schema::CONTENT_SIZE => 40 ] ;
+
+        $rooms = $this->doctor()->diagnose()->catalogues ;
+
+        $this->assertSame( [ 'posters' , 'notes' ] , array_keys( $rooms ) ) ;
+        $this->assertSame( [ 1 , 11 ] , [ $rooms[ 'posters' ]->records , $rooms[ 'posters' ]->bytes ] ) ;
+        $this->assertSame( [ 0 , 0 ]  , [ $rooms[ 'notes' ]->records   , $rooms[ 'notes' ]->bytes   ] ) ;
+    }
+
     public function testACatalogueNearItsRoomAlerts() :void
     {
         $this->record( '1' , 'posters' , $this->store( str_repeat( 'a' , 44 ) ) , 44 ) ;
@@ -434,6 +473,22 @@ final class MediaDoctorTest extends TestCase
         $this->storage->free = 6_000 ;
 
         $this->assertSame( [] , $doctor->alerts( $doctor->diagnose() ) , 'exactly the room of the alert : no alert' ) ;
+    }
+
+    public function testTheRoomIsToldByEmailWhenTheDiagnosisHasAnAlerter() :void
+    {
+        $mailer   = new MediaRoomMailer() ;
+        $alerter  = new MediaRoomAlerter( new MediaHistory( new MediaHistoryModel() ) , $mailer , [ MediaAlertConfig::ENABLED => true , MediaAlertConfig::EMAILS => [ 'team@example.com' ] ] , sender : [ MediaAlertConfig::FROM => 'api@example.com' ] ) ;
+        $storages = new Storages( [ 'disk' => $this->storage ] , alertFreeBytes : [ 'disk' => 6_000 ] ) ;
+        $doctor   = new MediaDoctor( new Catalogues( [] ) , $storages , $this->model , alerter : $alerter ) ;
+
+        $this->assertTrue( $doctor->tellRoom( $doctor->diagnose() ) ) ;
+        $this->assertCount( 1 , $mailer->subjects ) ;
+        $this->assertStringContainsString( '« disk »' , $mailer->subjects[ 0 ] ) ;
+
+        $silent = $this->doctor( alertFreeBytes : 6_000 ) ;
+
+        $this->assertNull( $silent->tellRoom( $silent->diagnose() ) , 'without an alerter, nobody is told' ) ;
     }
 
     public function testEachStorageAlertsUnderItsOwnRoom() :void
@@ -507,6 +562,24 @@ final class MediaDoctorTest extends TestCase
             ] ,
             $doctor->alerts( $doctor->diagnose() )
         ) ;
+    }
+
+    public function testAPropertyThatCannotBeReadIsLeftOutOfTheAlerts() :void
+    {
+        $properties = $this->createStub( ListModel::class ) ;
+
+        $properties->method( 'list' )->willReturn
+        ([
+            null ,
+            'shops.logo' ,
+            (object) [ MediaPropertyField::CATALOGUES => [ 'invoices' ] ] ,
+            (object) [ Schema::_KEY => 'shops.photo' , MediaPropertyField::CATALOGUES => 'invoices' ] ,
+            (object) [ Schema::_KEY => 'shops.sheet' , MediaPropertyField::CATALOGUES => [ 'invoices' ] ] ,
+        ]) ;
+
+        $doctor = new MediaDoctor( new Catalogues( [] ) , new Storages( [ 'disk' => $this->storage ] ) , $this->model , properties : $properties ) ;
+
+        $this->assertSame( [ 'The property of media "shops.sheet" : unknownCatalogue.' ] , $doctor->alerts( $doctor->diagnose() ) ) ;
     }
 
     public function testTheCopiesOfAStorageAreMeasuredAndAreNoOrphans() :void

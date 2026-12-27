@@ -59,13 +59,8 @@ function mediaKeptPhotoData( Catalogue $catalogue , array $choices = [] , array 
     $kept       = [] ;
     $strictness = [ MediaPhotoRule::DROP => 0 , MediaPhotoRule::ASK => 1 , MediaPhotoRule::KEEP => 2 ] ;
 
-    foreach ( MediaPhotoData::enums() as $data )
+    foreach ( array_filter( MediaPhotoData::enums() , is_string( ... ) ) as $data )
     {
-        if ( !is_string( $data ) )
-        {
-            continue ;
-        }
-
         $rule   = $catalogue->photoRule( $data ) ;
         $narrow = $rules[ $data ] ?? MediaPhotoRule::KEEP ;
         $rule   = ( $strictness[ $narrow ] ?? 0 ) < ( $strictness[ $rule ] ?? 0 ) ? $narrow : $rule ;

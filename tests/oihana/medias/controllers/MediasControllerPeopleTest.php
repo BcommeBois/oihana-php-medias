@@ -160,6 +160,25 @@ final class MediasControllerPeopleTest extends MediasControllerTestCase
         ) ;
     }
 
+    public function testAnAccountWithoutAKeyIsLeftOut() :void
+    {
+        $answer = $this->answer
+        (
+            [ 'author' => [ self::counted( '100042' , 9 ) , self::counted( '100043' , 3 ) ] ] ,
+            [ (object) [ Schema::GIVEN_NAME => 'Nobody' ] , (object) [ Schema::_KEY => 100042 , Schema::GIVEN_NAME => 'Number' ] , self::user( '100043' , 'Alan' , 'Petit' ) ]
+        ) ;
+
+        $this->assertSame
+        (
+            [ 'author' =>
+            [
+                [ 'value' => '100042' , 'count' => 9 , 'givenName' => null   , 'familyName' => null    ] ,
+                [ 'value' => '100043' , 'count' => 3 , 'givenName' => 'Alan' , 'familyName' => 'Petit' ] ,
+            ] ] ,
+            $answer[ 'facets' ] ?? null
+        ) ;
+    }
+
     public function testNothingButTheNamesIsServed() :void
     {
         $answer = $this->answer

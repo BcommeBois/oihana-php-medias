@@ -2,14 +2,22 @@
 
 namespace tests\oihana\medias ;
 
+use oihana\arango\enums\Arango ;
 use oihana\medias\exceptions\MediaShareRefusedException ;
 use oihana\medias\MediaSecurity ;
 use oihana\medias\MediaShareGrant ;
 use oihana\medias\MediaShareLinks ;
+use oihana\medias\MediaShareLinkSigner ;
+use oihana\models\interfaces\DeleteModel ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
 use oihana\signals\notices\Payload ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
+use PHPUnit\Framework\MockObject\MockObject ;
 use PHPUnit\Framework\TestCase ;
 
 /**
@@ -340,6 +348,44 @@ final class MediaShareLinksTest extends TestCase
         $this->assertSame( [ '9003' , '9001' ] , $keys( $this->links->by( '73005' ) ) , 'the most recent first' ) ;
     }
 
+    public function testAnEmptyKeyIsNeverAskedToTheBase() :void
+    {
+        $this->records->links[ '' ] = [ '_key' => '' ] ;
+
+        $this->assertNull( $this->links->get( '' ) ) ;
+    }
+
+    /**
+     * The links over a model whose removals are expected.
+     */
+    private function linksOver( DeleteModel&GetModel&InsertModel&ListModel&UpdateModel $model ) :MediaShareLinks
+    {
+        return new MediaShareLinks( $model , $this->shares , $this->catalogues , new MediaShareLinkSigner( 'a-secret-of-the-tests' , 'https://app.example.org/l/{token}' ) ) ;
+    }
+
+    private function model() :DeleteModel&GetModel&InsertModel&ListModel&MockObject&UpdateModel
+    {
+        return $this->createMockForIntersectionOfInterfaces( [ DeleteModel::class , GetModel::class , InsertModel::class , ListModel::class , UpdateModel::class ] ) ;
+    }
+
+    public function testRemovingNoLinkAsksNothing() :void
+    {
+        $model = $this->model() ;
+
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $this->assertSame( 0 , $this->linksOver( $model )->remove( [] ) ) ;
+    }
+
+    public function testALinkRemovedAndGivenAloneCountsForOne() :void
+    {
+        $model = $this->model() ;
+
+        $model->expects( $this->once() )->method( 'delete' )->with( [ Arango::VALUE => [ '9001' ] ] )->willReturn( (object) [ '_key' => '9001' , 'name' => 'Oak Street' ] ) ;
+
+        $this->assertSame( 1 , $this->linksOver( $model )->remove( [ '9001' , '9001' ] ) ) ;
+    }
+
     public function testWhatADeletedObjectOpenedIsForgotten() :void
     {
         $this->link() ;
@@ -368,6 +414,17 @@ final class MediaShareLinksTest extends TestCase
         $this->assertSame( [ '9001' ] , array_map( static fn( object $link ) :mixed => $link->_key ?? null , $this->links->expired() ) , 'thirty days after its end' ) ;
     }
 
+    public function testReadsNoMoreEndedLinksThanAsked() :void
+    {
+        $this->link() ;
+        $this->link( 'media' , '100042' ) ;
+
+        $this->now = '2027-04-01T08:00:00Z' ;
+
+        $this->assertCount( 2 , $this->links->expired() ) ;
+        $this->assertSame( [ '9001' ] , array_map( static fn( object $link ) :mixed => $link->_key ?? null , $this->links->expired( 1 ) ) ) ;
+    }
+
     public function testWithoutASecretNoLinkOpens() :void
     {
         $token = $this->tokenOf( $this->link() ) ;
@@ -379,6 +436,19 @@ final class MediaShareLinksTest extends TestCase
 
         $this->assertFalse( $this->links->enabled() ) ;
         $this->assertNull( $this->links->visit( $token ) ) ;
+    }
+
+    public function testTheAddressOfALinkIsTheOneItsAuthorIsServed() :void
+    {
+        $link    = $this->link() ;
+        $address = $this->links->addressOf( $link ) ;
+
+        $this->assertStringStartsWith( 'https://app.example.org/l/9001-' , (string) $address ) ;
+        $this->assertSame( $this->links->present( [ $link ] , '73005' )[ 0 ][ 'url' ] ?? null , $address ) ;
+
+        $this->openLinks( '' ) ;
+
+        $this->assertNull( $this->links->addressOf( $link ) , 'without a secret' ) ;
     }
 
     public function testAPersonalLinkNamesItsRecipientAndNeverChangesHim() :void
@@ -442,6 +512,20 @@ final class MediaShareLinksTest extends TestCase
         $this->now = '2027-01-12T08:06:00Z' ;
 
         $this->assertSame( 'failed' , $status() ) ;
+    }
+
+    public function testAMailThatFailsIsGivenNoDate() :void
+    {
+        $link = $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ;
+
+        $this->links->markMail( $link , 'pending' ) ;
+
+        $before    = $this->records->links[ '9001' ] ;
+        $this->now = '2027-01-12T08:01:00Z' ;
+
+        $this->links->markMail( $link , 'failed' ) ;
+
+        $this->assertSame( [ ...$before , 'mailStatus' => 'failed' ] , $this->records->links[ '9001' ] ) ;
     }
 
     // ------------------------------------------------------------------ the closed folders

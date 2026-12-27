@@ -160,6 +160,23 @@ final class MediaShareLinksControllerTest extends TestCase
         new MediaShareLinksController( ControllerContainer::create() , [ MediaShareLinksController::CATALOGUES => $this->catalogues ] ) ;
     }
 
+    public function testTheControllerNeedsAKnownType() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'The type of the controller of the share links is a folder, a media, or none.' ) ;
+
+        new MediaShareLinksController
+        (
+            ControllerContainer::create() ,
+            [
+                MediaShareLinksController::CATALOGUES => $this->catalogues ,
+                MediaShareLinksController::LINKS      => $this->links ,
+                MediaShareLinksController::SHARES     => $this->shares ,
+                MediaShareLinksController::TYPE       => 'shop' ,
+            ]
+        ) ;
+    }
+
     public function testTheControllerTakesItsServices() :void
     {
         $this->expectNotToPerformAssertions() ;
@@ -454,6 +471,21 @@ final class MediaShareLinksControllerTest extends TestCase
 
         $this->assertSame( 503 , $this->ask( 'post' , self::MANAGER , 'folder' , '200' )[ 0 ] ) ;
         $this->assertSame( [] , $this->records->links ) ;
+    }
+
+    /**
+     * The secret is gone since the link was made : it keeps its address, and gets no other.
+     */
+    public function testWithoutASecretNoAddressIsRenewed() :void
+    {
+        $this->link() ;
+
+        $made = $this->records->links ;
+
+        $this->links = $this->linksOf( $this->catalogues , '' ) ;
+
+        $this->assertSame( 503 , $this->ask( 'renew' , self::MANAGER , null , '9001' )[ 0 ] ) ;
+        $this->assertSame( $made , $this->records->links ) ;
     }
 
     /**

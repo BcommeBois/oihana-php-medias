@@ -8,10 +8,14 @@ use GuzzleHttp\HandlerStack ;
 use GuzzleHttp\Psr7\Response as SiteResponse ;
 
 use ReflectionClass ;
+use ReflectionProperty ;
 
 use oihana\arango\enums\Arango ;
+use oihana\arango\models\Documents ;
 use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\auth\enums\Capability ;
 use oihana\auth\enums\CapabilityAction ;
+use oihana\controllers\enums\ControllerParam ;
 use oihana\enums\http\GuzzleOption ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
@@ -26,6 +30,7 @@ use oihana\medias\enums\MediaUploadField ;
 use oihana\medias\MediaAttacher ;
 use oihana\medias\MediaFolders ;
 use oihana\medias\MediaProperties ;
+use oihana\medias\MediaPurger ;
 use oihana\medias\MediaReleaser ;
 use oihana\medias\MediaResource ;
 use oihana\medias\MediaResources ;
@@ -438,6 +443,67 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
         $this->assertIsArray( $again ) ;
         $this->assertCount( 1 , $this->records->records ) ;
         $this->assertFalse( $again[ 'own' ] ?? null ) ;
+    }
+
+    /**
+     * The container holds what removes a file and what releases it, the options name their services.
+     */
+    public function testReadsWhatTakesAFileOutInTheContainer() :void
+    {
+        $this->properties->change( 'shops.photos' , [ 'onRemove' => 'trash' ] ) ;
+
+        $source = $this->attachments( self::SENDER ) ;
+        $kept   = static fn( string $property ) :mixed => new ReflectionProperty( MediaAttachmentsController::class , $property )->getValue( $source ) ;
+        $shops  = $this->createStub( ExistModel::class ) ;
+        $users  = $this->createStub( Documents::class ) ;
+
+        $shops->method( 'exist' )->willReturn( true ) ;
+        $users->method( 'get'   )->willReturn( (object) [ Schema::_KEY => self::USER ] ) ;
+
+        $controller = new MediaAttachmentsController
+        (
+            ControllerContainer::create
+            ([
+                CapabilityEnforcerInterface::class => $kept( 'capabilityEnforcer' ) ,
+                MediaPurger::class                 => $kept( 'purger' ) ,
+                MediaReleaser::class               => $kept( 'releaser' ) ,
+                'models:shops'                     => $shops ,
+            ]) ,
+            [
+                Arango::MODEL                           => $kept( 'model' ) ,
+                ControllerParam::CAPABILITIES           => [ Capability::OBJECT => '/medias' ] ,
+                MediaAttachmentsController::ATTACHER    => $this->attacher ,
+                MediaAttachmentsController::CATALOGUES  => $this->catalogues ,
+                MediaAttachmentsController::PURGER      => MediaPurger::class ,
+                MediaAttachmentsController::RECORDER    => $this->recorder() ,
+                MediaAttachmentsController::RELEASER    => MediaReleaser::class ,
+                MediaAttachmentsController::RESOURCE    => $this->shops ,
+                MediaAttachmentsController::USERS_MODEL => $users ,
+            ]
+        ) ;
+
+        $send = function( string $property ) use ( $controller ) :Response
+        {
+            $file     = $this->png() ;
+            $request  = $this->request( 'POST' , '/shops/12/medias/' . $property )->withUploadedFiles( [ 'file' => new UploadedFile( $file , basename( $file ) , 'image/png' , (int) filesize( $file ) ) ] ) ;
+            $response = $controller->post( $request , $this->response() , [ 'id' => '12' , 'property' => $property ] ) ;
+
+            $this->assertInstanceOf( Response::class , $response ) ;
+
+            return $response ;
+        } ;
+
+        $this->assertSame( 422 , $send( 'banner' )->getStatusCode() ) ;
+        $this->assertSame( [] , $this->records->records , 'the record of the file refused is removed' ) ;
+
+        $sent = self::json( $send( 'photos' ) )[ 'result' ] ?? null ;
+
+        $this->assertIsArray( $sent ) ;
+
+        $controller->delete( $this->request( 'DELETE' , '/shops/12/medias/photos' ) , $this->response() , [ 'id' => '12' , 'property' => 'photos' , 'link' => $sent[ '_key' ] ?? null ] ) ;
+
+        $this->assertCount( 1 , $this->records->records ) ;
+        $this->assertIsString( $this->records->records[ 0 ][ 'trashed' ] ?? null , 'the file goes with its link' ) ;
     }
 
     public function testAFileReplacedLeavesWhenThePropertySaysSo() :void

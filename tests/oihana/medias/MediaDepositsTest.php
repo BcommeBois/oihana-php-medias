@@ -398,6 +398,22 @@ final class MediaDepositsTest extends TestCase
         $this->assertCount( 1 , $this->waiting->deposits ) ;
     }
 
+    public function testADepositIsOlderOnceTheMinutesArePast() :void
+    {
+        $deposit = $this->send() ;
+
+        $this->now = '2027-01-12T08:30:00Z' ;
+
+        $this->assertFalse( $this->room()->isOlder( $deposit , 30 ) , 'half an hour, not more' ) ;
+        $this->assertTrue( $this->room()->isOlder( $deposit , 29 ) ) ;
+
+        $this->now = '2027-01-12T08:30:01Z' ;
+
+        $this->assertTrue( $this->room()->isOlder( $deposit , 30 ) ) ;
+        $this->assertFalse( $this->room()->isOlder( (object) [ 'created' => 'yesterday or so' ] , 0 ) , 'a date that cannot be read' ) ;
+        $this->assertFalse( $this->room()->isOlder( (object) [] , 0 ) ) ;
+    }
+
     public function testADepositIsToldOnce() :void
     {
         $this->send() ;

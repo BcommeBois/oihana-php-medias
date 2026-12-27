@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias\controllers ;
 
+use InvalidArgumentException ;
 use ReflectionClass ;
 
 use oihana\enums\http\RequestAttribute ;
@@ -226,5 +227,34 @@ final class MeMediaSharesControllerTest extends TestCase
         $this->assertSame( [ '200' ] , self::objects( $this->ask() ) , 'the folder shared with him stays, the media shared with his role goes' ) ;
         $this->assertSame( 200 , $this->askOne( (string) $keys[ 0 ] )->getStatusCode() ) ;
         $this->assertSame( 404 , $this->askOne( (string) $keys[ 1 ] )->getStatusCode() ) ;
+    }
+
+    /**
+     * The container holds the shares, the options name their service.
+     */
+    public function testReadsTheSharesInTheContainer() :void
+    {
+        $controller = new MeMediaSharesController
+        (
+            ControllerContainer::create( [ MediaShares::class => $this->shares ] ) ,
+            [
+                MeMediaSharesController::SHARES      => MediaShares::class ,
+                MeMediaSharesController::USERS_MODEL => $this->usersStub( false ) ,
+            ]
+        ) ;
+
+        $request  = new ServerRequestFactory()->createServerRequest( 'GET' , '/me/shares' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+        $response = $controller->list( $request , new SlimResponse() ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+        $this->assertSame( [ '100042' , '200' ] , self::objects( $response ) ) ;
+    }
+
+    public function testNeedsTheShares() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'The shares of the caller need the shares' ) ;
+
+        new MeMediaSharesController( ControllerContainer::create() ) ;
     }
 }

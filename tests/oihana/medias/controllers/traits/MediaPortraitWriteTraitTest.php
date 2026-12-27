@@ -101,4 +101,18 @@ final class MediaPortraitWriteTraitTest extends PortraitTestCase
 
         $this->change( 'delete' , options : [] ) ;
     }
+
+    public function testAPhotoItsPropertyNeedsIsNotTakenOut() :void
+    {
+        $this->assertSame( 200 , $this->change( 'post' , $this->photo() )->getStatusCode() ) ;
+
+        $this->properties->change( 'users.image' , [ 'required' => true ] ) ;
+
+        $response = $this->change( 'delete' ) ;
+
+        $this->assertSame( 409 , $response->getStatusCode() , (string) $response->getBody() ) ;
+        $this->assertSame( MediaRejection::REQUIRED_PROPERTY , self::json( $response )[ 'reason' ] ?? null ) ;
+        $this->assertCount( 1 , $this->records->records ) ;
+        $this->assertNotNull( $this->portraits->of( self::OTHER_USER ) , 'it is still shown' ) ;
+    }
 }

@@ -6,6 +6,7 @@ use Imagick ;
 use ImagickPixel ;
 use InvalidArgumentException ;
 
+use oihana\files\exceptions\FileException ;
 use oihana\files\storage\DiskStorage ;
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
@@ -18,6 +19,8 @@ use oihana\models\interfaces\StreamModel ;
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
+
+use ZipArchive ;
 
 use function oihana\files\deleteDirectory ;
 
@@ -239,6 +242,63 @@ final class MediaArchiverTest extends TestCase
         foreach ( [ 'Plan.pdf' , 'plan (2).pdf' , 'Oak/North/Plan.pdf' ] as $path )
         {
             $this->assertStringContainsString( $path , $body ) ;
+        }
+    }
+
+    public function testAnImageGoesAsItsLargestCopyMadeWhenItsTurnComes() :void
+    {
+        $poster = (object) [ ...(array) $this->poster( 'Red deck.jpg' , 'red' ) , 'ancestors' => [ '200' ] ] ;
+        $zip    = $this->archiver()->zip( '200' , [] , [ $poster ] ) ;
+
+        $this->assertSame( [] , [ ...new DiskStorage( $this->directory . '/copies' )->keys() ] , 'nothing is made yet' ) ;
+
+        file_put_contents( $this->directory . '/archive.zip' , implode( '' , iterator_to_array( $zip->chunks() , false ) ) ) ;
+
+        $archive = new ZipArchive() ;
+
+        $this->assertTrue( $archive->open( $this->directory . '/archive.zip' ) ) ;
+        $this->assertSame( [ 1 , 'Red deck.webp' ] , [ $archive->numFiles , $archive->getNameIndex( 0 ) ] ) ;
+
+        $copy = new Imagick() ;
+        $copy->readImageBlob( (string) $archive->getFromIndex( 0 ) ) ;
+
+        $this->assertSame( [ 'WEBP' , 20 , 10 ] , [ $copy->getImageFormat() , $copy->getImageWidth() , $copy->getImageHeight() ] , 'neither the original, nor the small copy' ) ;
+    }
+
+    public function testACopyThatCannotBeReadHereStopsTheArchive() :void
+    {
+        $copies   = new RoomStorage( new DiskStorage( $this->directory . '/copies' ) ) ;
+        $storages = new Storages( [ 'disk' => $this->disk ] , [ 'disk' => $copies ] ) ;
+        $copier   = new MediaCopier( self::catalogues() , $storages , $this->createStub( StreamModel::class ) , $this->directory ) ;
+        $poster   = (object) [ ...(array) $this->poster( 'red' , 'red' ) , 'ancestors' => [ '200' ] ] ;
+        $zip      = new MediaArchiver( self::catalogues() , $storages , $copier )->zip( '200' , [] , [ $poster ] ) ;
+
+        $copies->local = false ;
+
+        $this->expectException( FileException::class ) ;
+
+        iterator_to_array( $zip->chunks() , false ) ;
+    }
+
+    /**
+     * Nothing tells how long is left : but the limit set again is written anew, `30`, where PHP kept `+30`.
+     */
+    public function testEachFileHasTheTimeOfARequest() :void
+    {
+        $zip    = $this->archiver()->zip( '200' , [] , [ $this->leaflet( '1' , 'Plan' , [ '200' ] ) ] ) ;
+        $before = ini_set( 'max_execution_time' , '+30' ) ;
+
+        try
+        {
+            $this->assertSame( '+30' , ini_get( 'max_execution_time' ) ) ;
+
+            iterator_to_array( $zip->chunks() , false ) ;
+
+            $this->assertSame( '30' , ini_get( 'max_execution_time' ) ) ;
+        }
+        finally
+        {
+            ini_set( 'max_execution_time' , (string) $before ) ;
         }
     }
 }

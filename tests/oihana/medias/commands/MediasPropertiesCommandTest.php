@@ -434,6 +434,14 @@ final class MediasPropertiesCommandTest extends TestCase
         $this->assertSame( [] , $this->traces ) ;
     }
 
+    public function testTheCommandNeedsTheProperties() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'The command of the properties needs the properties' ) ;
+
+        new MediasPropertiesCommand( 'command:medias:properties' , ControllerContainer::create() , [] ) ;
+    }
+
     /**
      * The journal is down : the change is done, and told, all the same.
      */

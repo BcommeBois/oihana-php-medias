@@ -607,7 +607,7 @@ class MediasCataloguesCommand extends Kernel
     /**
      * The catalogues of the instance, made by `init` ; empty when it declares none.
      *
-     * @var list<array<string, mixed>>
+     * @var list<array{_key: string, ...}>
      */
     protected array $defaultCatalogues = [] ;
 
@@ -920,7 +920,7 @@ class MediasCataloguesCommand extends Kernel
     /**
      * Returns the catalogues of the instance an option gives : each a table with its key ; anything else is left out.
      *
-     * @return list<array<string, mixed>>
+     * @return list<array{_key: string, ...}>
      */
     private static function defaultCatalogues( mixed $value ) :array
     {
@@ -928,19 +928,10 @@ class MediasCataloguesCommand extends Kernel
 
         foreach ( is_array( $value ) ? $value : [] as $catalogue )
         {
-            if ( !is_array( $catalogue ) || !is_string( $catalogue[ Schema::_KEY ] ?? null ) )
+            if ( is_array( $catalogue ) && is_string( $catalogue[ Schema::_KEY ] ?? null ) )
             {
-                continue ;
+                $catalogues[] = $catalogue ;
             }
-
-            $fields = [] ;
-
-            foreach ( $catalogue as $name => $field )
-            {
-                $fields[ (string) $name ] = $field ;
-            }
-
-            $catalogues[] = $fields ;
         }
 
         return $catalogues ;
@@ -1342,12 +1333,7 @@ class MediasCataloguesCommand extends Kernel
 
         foreach ( $this->defaultCatalogues as $catalogue )
         {
-            $key = $catalogue[ Schema::_KEY ] ?? null ;
-
-            if ( !is_string( $key ) )
-            {
-                continue ;
-            }
+            $key = $catalogue[ Schema::_KEY ] ;
 
             if ( $this->catalogues->find( $key ) !== null )
             {
@@ -1370,13 +1356,7 @@ class MediasCataloguesCommand extends Kernel
 
         foreach ( $missing as $catalogue )
         {
-            $key = $catalogue[ Schema::_KEY ] ?? null ;
-
-            if ( !is_string( $key ) )
-            {
-                continue ;
-            }
-
+            $key   = $catalogue[ Schema::_KEY ] ;
             $after = $this->catalogues->find( $key ) ;
 
             $this->trace( self::ACTION_INIT , AuditActionType::CREATE , $key , null , $after ) ;

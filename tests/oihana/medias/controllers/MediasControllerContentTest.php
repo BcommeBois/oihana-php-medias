@@ -150,4 +150,11 @@ final class MediasControllerContentTest extends MediasControllerTestCase
         $this->assertSame( 503 , $response->getStatusCode() ) ;
         $this->assertStringNotContainsString( 'cloud' , (string) $response->getBody() , 'why stays in the diagnosis' ) ;
     }
+
+    public function testWithoutAResponseNoFileIsRead() :void
+    {
+        $key = $this->record( 'posters' , $this->png() ) ;
+
+        $this->assertNull( $this->controller( [ 'catalogue.posters' ] )->content( $this->request( 'GET' , '/medias/' . $key . '/content' ) , null , [ 'id' => $key ] ) ) ;
+    }
 }

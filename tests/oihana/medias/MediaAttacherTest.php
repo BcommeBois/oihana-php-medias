@@ -17,9 +17,15 @@ use oihana\medias\enums\MediaSource ;
 use oihana\medias\exceptions\MediaRejectedException ;
 use oihana\medias\MediaAttacher ;
 use oihana\medias\MediaProperties ;
+use oihana\medias\MediaProperty ;
 use oihana\medias\MediaResource ;
 use oihana\medias\MediaResources ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
@@ -208,6 +214,19 @@ final class MediaAttacherTest extends TestCase
         $this->assertSame( 0 , $this->attacher->detachBroken() ) ;
     }
 
+    public function testABrokenLinkThatNamesNoResourceGoesWithTheOthers() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+
+        $this->links->edges[ '6999' ] = [ '_key' => '6999' , '_from' => null , '_to' => 'medias/1' , 'property' => 'photos' , 'position' => 0 ] ;
+        $this->links->gone            = [ 'medias/1' ] ;
+
+        $this->assertSame( 2 , $this->attacher->detachBroken() ) ;
+        $this->assertSame( [ 'medias/2' ] , array_column( $this->links->edges , '_to' ) ) ;
+        $this->assertSame( [ '0:medias/2' ] , $this->links->order( 'places/12' , 'photos' ) , 'the property of the other one is put in order' ) ;
+    }
+
     public function testALinkIsRefusedWhenThePropertyOrTheMediaCannotBeLinked() :void
     {
         $this->refused( MediaRejection::UNKNOWN_PROPERTY  , fn() => $this->attacher->attach( $this->shops , '12' , 'banner' , '1' ) ) ;
@@ -216,6 +235,44 @@ final class MediaAttacherTest extends TestCase
         $this->refused( MediaRejection::UNKNOWN_MEDIA     , fn() => $this->attacher->attach( $this->shops , '12' , 'photos' , '9' ) ) ;
         $this->refused( MediaRejection::NOT_ADMITTED      , fn() => $this->attacher->attach( $this->shops , '12' , 'photos' , '6' ) ) ;
         $this->refused( MediaRejection::NOT_ADMITTED      , fn() => $this->attacher->attach( $this->shops , '12' , 'photos' , '5' ) ) ;
+
+        $this->assertSame( [] , $this->links->edges ) ;
+    }
+
+    public function testALinkTheBaseDoesNotWriteIsRefused() :void
+    {
+        $links    = $this->createStubForIntersectionOfInterfaces( [ CountModel::class , DeleteModel::class , InsertModel::class , ListModel::class , UpdateModel::class ] ) ;
+        $attacher = new MediaAttacher( $links , $this->medias , $this->properties , 'medias' ) ;
+
+        try
+        {
+            $attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+            $this->fail( 'The link should be refused.' ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            $this->assertSame( MediaRejection::UNKNOWN_MEDIA , $rejection->reason ) ;
+            $this->assertSame( 'The media "1" could not be linked.' , $rejection->getMessage() ) ;
+        }
+    }
+
+    public function testAPropertyThatCannotBeReadTakesNoMedia() :void
+    {
+        $model    = new MediaPropertiesModel( null ) ;
+        $attacher = new MediaAttacher( $this->links , $this->medias , new MediaProperties( $model , new MediaResources( [ $this->shops ] ) , $this->catalogues ) , 'medias' ) ;
+
+        $model->documents[ 'shops.logo' ] = [ '_key' => 'shops.logo' , 'resource' => 'shops' , 'name' => 'logo' , 'catalogues' => 'posters' ] ;
+
+        try
+        {
+            $attacher->attach( $this->shops , '12' , 'logo' , '1' ) ;
+            $this->fail( 'The link should be refused.' ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            $this->assertSame( MediaRejection::UNKNOWN_PROPERTY , $rejection->reason ) ;
+            $this->assertSame( 'The catalogues of the property "shops.logo" must be a list of strings.' , $rejection->getMessage() , 'it says what is wrong with it' ) ;
+        }
 
         $this->assertSame( [] , $this->links->edges ) ;
     }
@@ -337,6 +394,19 @@ final class MediaAttacherTest extends TestCase
 
         $this->assertCount( 2 , $photos ) ;
         $this->assertSame( 'logo' , self::field( $photos[ 0 ] , 'property' ) , 'by property, then by position' ) ;
+    }
+
+    public function testCountsTheLinksOfOnePropertyOnEveryResourceOfItsType() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+        $this->attacher->attach( $this->shops , '14' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '14' , 'logo'   , '1' ) ;
+
+        $this->links->edges[ '6999' ] = [ '_key' => '6999' , '_from' => 'people/3' , '_to' => 'medias/1' , 'additionalType' => 'people' , 'property' => 'photos' , 'position' => 0 ] ;
+
+        $this->assertSame( 3 , $this->attacher->count( new MediaProperty( 'shops' , 'photos' , 3 , [ 'posters' ] ) ) , 'neither the logo, nor the photos of another type' ) ;
+        $this->assertSame( 0 , $this->attacher->count( new MediaProperty( 'shops' , 'films' , 3 , [ 'videos' ] ) ) ) ;
     }
 
     public function testTheKeyOfAResourceIsOneSegment() :void

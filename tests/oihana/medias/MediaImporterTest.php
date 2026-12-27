@@ -11,6 +11,7 @@ use GuzzleHttp\Psr7\Response ;
 
 use Imagick ;
 use ImagickPixel ;
+use LogicException ;
 
 use oihana\files\storage\DiskStorage ;
 use oihana\medias\Catalogue ;
@@ -37,6 +38,9 @@ use oihana\medias\MediaResources ;
 use oihana\medias\MediaSubtitler ;
 use oihana\medias\MediaThumbnailer ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateManyModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
@@ -135,7 +139,10 @@ final class MediaImporterTest extends TestCase
         ]) ;
     }
 
-    private function importer( bool $embeds = true , bool $linked = true ) :MediaImporter
+    /**
+     * The way in, over the records of the test — or over others, as the importer reads them and as the way in of a file writes them.
+     */
+    private function importer( bool $embeds = true , bool $linked = true , ( ListModel&UpdateManyModel )|null $medias = null , ( InsertModel&ListModel )|null $records = null ) :MediaImporter
     {
         $catalogues  = $this->catalogues() ;
         $storages    = new Storages( [ 'disk' => $this->storage ] ) ;
@@ -157,10 +164,10 @@ final class MediaImporterTest extends TestCase
         return new MediaImporter
         (
             catalogues    : $catalogues ,
-            medias        : $this->medias ,
+            medias        : $medias ?? $this->medias ,
             folders       : new MediaFolders( $this->folders , $this->medias ) ,
             storages      : $storages ,
-            recorder      : new MediaRecorder( $catalogues , $storages , $this->medias , fn() :string => $this->clock() , thumbnailer : $thumbnailer ) ,
+            recorder      : new MediaRecorder( $catalogues , $storages , $records ?? $this->medias , fn() :string => $this->clock() , thumbnailer : $thumbnailer ) ,
             subtitler     : new MediaSubtitler( $storages ) ,
             embedRecorder : $embeds ? new MediaEmbedRecorder( $catalogues , $this->medias , new MediaEmbeds() , new MediaEmbedReader( new Client( [ 'handler' => HandlerStack::create( $this->site ) ] ) ) , thumbnailer : $thumbnailer ) : null ,
             attacher      : $linked ? new MediaAttacher( $this->links , $this->medias , $properties , 'medias' ) : null ,
@@ -370,6 +377,39 @@ final class MediaImporterTest extends TestCase
         $done = $this->import( [ self::told( 'one' , 'One' ) , self::told( 'two' , 'Two' ) ] , [ 'one' , 'two' ] ) ;
 
         $this->assertSame( [ 2 , 0 ] , [ $done->medias , $done->present ] ) ;
+    }
+
+    public function testARecordWithoutAFileHereIsNotTheSameMedia() :void
+    {
+        $this->medias->records[] = [ '_key' => '1' , 'catalogue' => 'posters' , 'nature' => 'remote' , 'sha256' => hash( 'sha256' , 'one' ) ] ;
+
+        $done = $this->import( [ self::told( 'one' , 'One' ) ] , [ 'one' ] ) ;
+
+        $this->assertEquals( new MediaImport( 'posters' , true , medias : 1 ) , $done ) ;
+        $this->assertCount( 2 , $this->medias->records ) ;
+    }
+
+    public function testWhatIsNoRecordIsLeftOutOfWhatIsThere() :void
+    {
+        $this->import( [ self::told( 'one' , 'One' ) ] , [ 'one' ] ) ;
+
+        $medias = $this->createStubForIntersectionOfInterfaces( [ ListModel::class , UpdateManyModel::class ] ) ;
+
+        $medias->method( 'list' )->willReturnCallback( fn( array $init = [] ) :array => [ null , 'one' , ...$this->medias->list( $init ) ] ) ;
+
+        $told = $this->import( [ self::told( 'one' , 'One' ) , self::told( 'two' , 'Two' ) ] , [ 'one' , 'two' ] , apply : false , importer : $this->importer( medias : $medias ) ) ;
+
+        $this->assertEquals( new MediaImport( 'posters' , false , medias : 1 , present : 1 ) , $told ) ;
+    }
+
+    public function testAnImportStopsWhenTheBaseWritesNoRecord() :void
+    {
+        $records = $this->createStubForIntersectionOfInterfaces( [ InsertModel::class , ListModel::class ] ) ;
+
+        $this->expectException( LogicException::class ) ;
+        $this->expectExceptionMessage( 'The way in wrote no record.' ) ;
+
+        $this->import( [ self::told( 'one' , 'One' ) ] , [ 'one' ] , importer : $this->importer( records : $records ) ) ;
     }
 
     public function testAMediaRefusedLeavesTheOthersEnter() :void

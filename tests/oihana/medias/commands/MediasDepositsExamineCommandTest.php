@@ -5,9 +5,20 @@ namespace tests\oihana\medias\commands ;
 use InvalidArgumentException ;
 use RuntimeException ;
 
+use oihana\commands\heartbeat\HeartbeatState ;
 use oihana\medias\commands\MediasDepositsExamineCommand ;
 use oihana\medias\MediaDepositExaminer ;
 use oihana\medias\MediaDepositNotifier ;
+use oihana\medias\MediaDeposits ;
+use oihana\medias\MediaFolders ;
+use oihana\medias\MediaRecorder ;
+use oihana\medias\MediaShareEvents ;
+use oihana\medias\Storages ;
+use oihana\models\interfaces\DeleteModel ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
@@ -132,6 +143,65 @@ final class MediasDepositsExamineCommandTest extends TestCase
         $this->assertStringContainsString( '1 examinations failed' , $said ) ;
     }
 
+    /**
+     * The waiting room of a base that is down.
+     */
+    private function roomDown() :MediaDeposits
+    {
+        $model = $this->createStubForIntersectionOfInterfaces( [ DeleteModel::class , GetModel::class , InsertModel::class , ListModel::class , UpdateModel::class ] ) ;
+
+        $model->method( 'list' )->willThrowException( new RuntimeException( 'The database is down.' ) ) ;
+
+        return new MediaDeposits( $model , $this->yard , $this->links , $this->catalogues , clock : fn() :string => $this->now ) ;
+    }
+
+    /**
+     * What examines the files of a base that is down.
+     */
+    private function examinerDown() :MediaDepositExaminer
+    {
+        return new MediaDepositExaminer
+        (
+            $this->roomDown() ,
+            $this->scanner ,
+            new MediaRecorder( $this->catalogues , new Storages( [ 'disk' => $this->yard ] ) , $this->library ) ,
+            new MediaFolders( $this->tree , $this->library ) ,
+            new MediaShareEvents( $this->lines )
+        ) ;
+    }
+
+    public function testFilesThatCannotBeReadAlert() :void
+    {
+        [ $code , $said ] = $this->examine( [ MediasDepositsExamineCommand::EXAMINER => $this->examinerDown() ] ) ;
+
+        $this->assertSame( 1 , $code ) ;
+        $this->assertStringContainsString( 'The files that wait cannot be read : The database is down.' , $said ) ;
+        $this->assertStringNotContainsString( 'No file to examine' , $said ) ;
+    }
+
+    public function testThoseWhoCannotBeToldAreAFailureBesideTheExaminations() :void
+    {
+        $down = [ MediasDepositsExamineCommand::NOTIFIER => $this->depositNotifier( $this->roomDown() , $this->links , $this->shares ) ] ;
+
+        $this->send() ;
+
+        [ $code , $said ] = $this->examine( $down ) ;
+
+        $this->assertSame( 1 , $code ) ;
+        $this->assertStringContainsString( 'admitted : 1' , $said , 'the files are examined all the same' ) ;
+        $this->assertStringContainsString( 'Those who made the links cannot be told : The database is down.' , $said ) ;
+        $this->assertStringNotContainsString( '1 files examined' , $said ) ;
+
+        $this->scanner->error = new RuntimeException( 'Something broke.' ) ;
+
+        $this->send( $this->picture( 'red' ) ) ;
+
+        [ $code , $said ] = $this->examine( $down ) ;
+
+        $this->assertSame( 1 , $code ) ;
+        $this->assertMatchesRegularExpression( '/1 examinations failed\. .*Those who made the links cannot be told : The database is down\./' , $said , 'both failures are said' ) ;
+    }
+
     public function testWhoMadeTheLinkIsToldAfterTheExaminations() :void
     {
         $this->ends[ 'user' ]->documents[ '73005' ][ 'email' ] = 'lea@example.org' ;
@@ -174,6 +244,29 @@ final class MediasDepositsExamineCommandTest extends TestCase
 
         $this->assertSame( 0 , $this->examine( $state , 13661 )[ 0 ] ) ;
         $this->assertFileDoesNotExist( $file , 'it works again : the next failure alerts at once' ) ;
+    }
+
+    public function testAFailureIsRememberedAtTheTimeOfTheRun() :void
+    {
+        $tester = new CommandTester( new MediasDepositsExamineCommand
+        (
+            'command:medias:deposits:examine' ,
+            ControllerContainer::create() ,
+            [
+                MediasDepositsExamineCommand::EXAMINER  => $this->examinerDown() ,
+                MediasDepositsExamineCommand::STATE_DIR => $this->files ,
+            ]
+        )) ;
+
+        $before = time() ;
+
+        $this->assertSame( 1 , $tester->execute( [] ) ) ;
+
+        $state = HeartbeatState::read( $this->files . '/' . MediasDepositsExamineCommand::STATE_FILE ) ;
+
+        $this->assertGreaterThanOrEqual( $before , $state->alerted ) ;
+        $this->assertLessThanOrEqual( time() , $state->alerted ) ;
+        $this->assertSame( 0 , $tester->execute( [] ) , 'they were told a moment ago' ) ;
     }
 
     public function testALibraryWithoutAnExaminerHasNothingToDo() :void

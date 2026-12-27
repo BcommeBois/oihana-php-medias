@@ -4,10 +4,13 @@ namespace tests\oihana\medias\controllers ;
 
 use InvalidArgumentException ;
 use ReflectionClass ;
+use ReflectionProperty ;
 
 use oihana\arango\enums\Arango ;
 use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\auth\enums\Capability ;
 use oihana\auth\enums\CapabilityAction ;
+use oihana\controllers\enums\ControllerParam ;
 use oihana\controllers\enums\Skin ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\medias\Catalogue ;
@@ -377,6 +380,50 @@ final class MediaAttachmentsControllerTest extends TestCase
         $this->assertSame( 404 , $this->ask( 'delete' , [ 'id' => '12' , 'property' => 'photos' , 'link' => $second ] )->getStatusCode() ) ;
     }
 
+    public function testNothingIsMovedNorRemovedOfAResourceThatIsNotThere() :void
+    {
+        $link = self::keyOf( $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ) ;
+
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+
+        foreach ( [ '99' , '' ] as $id )
+        {
+            $args = [ 'id' => $id , 'property' => 'photos' , 'link' => $link ] ;
+
+            $this->assertSame( 404 , $this->ask( 'patch'  , $args , [ 'position' => 1 ] )->getStatusCode() , 'shop "' . $id . '"' ) ;
+            $this->assertSame( 404 , $this->ask( 'delete' , $args )->getStatusCode() , 'shop "' . $id . '"' ) ;
+        }
+
+        $this->assertSame( [ '0:medias/1' , '1:medias/2' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+    }
+
+    public function testALinkThatIsNotThereIsNotMoved() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+
+        $this->assertSame( 404 , $this->ask( 'patch' , [ 'id' => '12' , 'property' => 'photos' , 'link' => '999' ] , [ 'position' => 0 ] )->getStatusCode() ) ;
+        $this->assertSame( [ '0:medias/1' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+    }
+
+    /**
+     * The type is declared, and the container has no model for it.
+     */
+    public function testAResourceWithoutAModelAnswers404() :void
+    {
+        $this->shops = new MediaResource( 'shops' , 'places' , 'models:unknown' , '/shops' ) ;
+
+        $this->assertSame( 404 , $this->ask( 'list' , [ 'id' => '12' ] )->getStatusCode() ) ;
+    }
+
+    public function testAResourceWithoutAMediaAnswersAnEmptyList() :void
+    {
+        $response = $this->ask( 'list' , [ 'id' => '14' ] ) ;
+
+        $this->assertSame( 200 , $response->getStatusCode() ) ;
+        $this->assertSame( [] , self::json( $response )[ 'result' ] ?? null ) ;
+        $this->assertSame( [] , $this->skins , 'no media is read' ) ;
+    }
+
     public function testALinkOfASourceIsNeitherMovedNorRemovedByHand() :void
     {
         $link = self::keyOf( $this->attacher->attach( $this->shops , '12' , 'photos' , '1' , origin : 'catalog' ) ) ;
@@ -388,9 +435,10 @@ final class MediaAttachmentsControllerTest extends TestCase
         $this->assertSame( 409 , $this->ask( 'patch' , [ 'id' => '12' , 'property' => 'photos' , 'link' => $link ] , [ 'position' => 1 ] )->getStatusCode() ) ;
     }
 
-    public function testNeedsTheLinksAndADeclaredType() :void
+    public function testNeedsADeclaredType() :void
     {
         $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'needs a type of resource declared in the register' ) ;
 
         new MediaAttachmentsController
         (
@@ -402,6 +450,64 @@ final class MediaAttachmentsControllerTest extends TestCase
                 MediaAttachmentsController::RESOURCES  => new MediaResources( [ $this->shops ] ) ,
             ]
         ) ;
+    }
+
+    public function testNeedsTheLinks() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'needs the links' ) ;
+
+        new MediaAttachmentsController
+        (
+            ControllerContainer::create() ,
+            [
+                MediaAttachmentsController::CATALOGUES => $this->catalogues ,
+                MediaAttachmentsController::RESOURCE   => $this->shops ,
+            ]
+        ) ;
+    }
+
+    /**
+     * The options name the type of the register, or give it.
+     */
+    public function testReadsItsTypeInTheRegisterOrAsItIs() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+
+        $source = $this->controller() ;
+        $kept   = static fn( string $property ) :mixed => new ReflectionProperty( MediaAttachmentsController::class , $property )->getValue( $source ) ;
+        $shops  = $this->createStub( ExistModel::class ) ;
+
+        $shops->method( 'exist' )->willReturn( true ) ;
+
+        foreach ( [ 'shops' , $this->shops ] as $resource )
+        {
+            $controller = new MediaAttachmentsController
+            (
+                ControllerContainer::create
+                ([
+                    CapabilityEnforcerInterface::class => $kept( 'capabilityEnforcer' ) ,
+                    MediaAttacher::class               => $this->attacher ,
+                    MediaResources::class              => new MediaResources( [ $this->shops ] ) ,
+                    'models:shops'                     => $shops ,
+                ]) ,
+                [
+                    Arango::MODEL                           => $kept( 'model' ) ,
+                    ControllerParam::CAPABILITIES           => [ Capability::OBJECT => '/medias' ] ,
+                    MediaAttachmentsController::ATTACHER    => MediaAttacher::class ,
+                    MediaAttachmentsController::CATALOGUES  => $this->catalogues ,
+                    MediaAttachmentsController::RESOURCE    => $resource ,
+                    MediaAttachmentsController::RESOURCES   => MediaResources::class ,
+                    MediaAttachmentsController::USERS_MODEL => $this->usersStub( false ) ,
+                ]
+            ) ;
+
+            $request  = new ServerRequestFactory()->createServerRequest( 'GET' , '/shops/12/medias' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+            $response = $controller->list( $request , new SlimResponse() , [ 'id' => '12' ] ) ;
+
+            $this->assertInstanceOf( Response::class , $response ) ;
+            $this->assertSame( 'front.webp' , self::item( self::resultOf( $response ) , 0 , 'media' , 'name' ) ) ;
+        }
     }
 
     /**

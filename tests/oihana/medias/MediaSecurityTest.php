@@ -30,6 +30,7 @@ final class MediaSecurityTest extends TestCase
             'a way it does not know' => [ [ 'external'   => [ 'post' ] ] ] ,
             'ways that are no list'  => [ [ 'external'   => 'link'     ] ] ,
             'a way not a text'       => [ [ 'external'   => [ 1 ]      ] ] ,
+            'a way named twice'      => [ [ 'external'   => [ 'link' , 'code' , 'link' ] ] ] ,
             'days not a number'      => [ [ 'maxExpires' => '10'       ] ] ,
             'no day'                 => [ [ 'maxExpires' => 0          ] ] ,
             'a mail, yes or no'      => [ [ 'notifyManagers' => 'yes'  ] ] ,

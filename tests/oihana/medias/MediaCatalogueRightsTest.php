@@ -5,11 +5,15 @@ namespace tests\oihana\medias ;
 use InvalidArgumentException ;
 
 use oihana\arango\db\enums\AQL ;
+use oihana\arango\enums\Arango ;
 use oihana\arango\models\Edges ;
 use oihana\auth\enums\PermissionEffect ;
 use oihana\exceptions\http\Error409 ;
 use oihana\medias\Catalogue ;
 use oihana\medias\MediaCatalogueRights ;
+use oihana\models\interfaces\DeleteModel ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
 
 use org\schema\constants\Schema ;
 
@@ -176,6 +180,22 @@ final class MediaCatalogueRightsTest extends TestCase
             '/medias' ,
             'medias'
         ) ;
+    }
+
+    /**
+     * Rights whose base does not write the permission of a subject.
+     */
+    private function unwritten( string $subject ) :MediaCatalogueRights
+    {
+        $permissions = $this->createStubForIntersectionOfInterfaces( [ DeleteModel::class , GetModel::class , InsertModel::class ] ) ;
+
+        $permissions->method( 'get' )->willReturnCallback( $this->permissions->get( ... ) ) ;
+        $permissions->method( 'insert' )->willReturnCallback
+        (
+            fn( array $init ) :mixed => $init[ Arango::DOC ][ Oihana::SUBJECT ] === $subject ? null : $this->permissions->insert( $init )
+        ) ;
+
+        return new MediaCatalogueRights( $permissions , $this->roles , $this->policies , $this->linked( $this->roleEdges ) , $this->edges( $this->policyEdges ) , '/medias' , 'medias' ) ;
     }
 
     private static function posters() :Catalogue
@@ -378,6 +398,27 @@ final class MediaCatalogueRightsTest extends TestCase
         $this->assertSame( [ 'catalogue' => null , 'upload' => null , 'manage' => null , 'publish' => null ] , $rights->holders( new Catalogue( 'videos' , 'videos' , [ 'video/mp4' ] , 100 , public : true ) )[ 'permissions' ] , 'a catalogue without rights' ) ;
     }
 
+    public function testAHolderWithoutAKeyIsLeftOut() :void
+    {
+        $this->permissions = new MediaRightsModel( [ [ Schema::_KEY => 'p1' , Oihana::SUBJECT => 'medias:catalogue.posters' ] ] ) ;
+
+        $nobody = (object) [ Schema::NAME => 'nobody' ] ;
+        $seller = (object) [ Schema::_KEY => 'r7' , Schema::NAME => 'seller' ] ;
+        $rights = new MediaCatalogueRights( $this->permissions , $this->roles , $this->policies , $this->inbound( [ 'p1' => [ $nobody , $seller ] ] ) , $this->inbound( [] ) , '/medias' , 'medias' ) ;
+
+        $this->assertSame( [ 'r7' ] , array_column( $rights->holders( self::posters() )[ 'roles' ] , Schema::_KEY ) ) ;
+    }
+
+    public function testTheHoldersOfTheSameNameAreInTheOrderOfTheirKeys() :void
+    {
+        $this->permissions = new MediaRightsModel( [ [ Schema::_KEY => 'p1' , Oihana::SUBJECT => 'medias:catalogue.posters' ] ] ) ;
+
+        $roles  = array_map( static fn( string $key ) :object => (object) [ Schema::_KEY => $key , Schema::NAME => 'seller' ] , [ 'r9' , 'r7' , 'r8' ] ) ;
+        $rights = new MediaCatalogueRights( $this->permissions , $this->roles , $this->policies , $this->inbound( [ 'p1' => $roles ] ) , $this->inbound( [] ) , '/medias' , 'medias' ) ;
+
+        $this->assertSame( [ 'r7' , 'r8' , 'r9' ] , array_column( $rights->holders( self::posters() )[ 'roles' ] , Schema::_KEY ) ) ;
+    }
+
     public function testTheCapabilityThatPublishesOfACatalogueNotPublicIsNeitherReadNorHeld() :void
     {
         $this->permissions = new MediaRightsModel
@@ -430,6 +471,15 @@ final class MediaCatalogueRightsTest extends TestCase
         $this->assertSame( [] , $rights->grant( self::posters() ) ) ;
         $this->assertCount( 4 , $this->permissions->documents ) ;
         $this->assertCount( 4 , $this->roleEdges ) ;
+    }
+
+    public function testACapabilityThatIsNotWrittenIsGivenToNobody() :void
+    {
+        $written = $this->unwritten( 'medias:upload.posters' )->grant( self::posters() , [ 'library_readers' ] ) ;
+
+        $this->assertSame( [ 'medias:catalogue.posters' , 'medias:manage.posters' , 'medias:publish.posters' ] , $written ) ;
+        $this->assertSame( [ 'r1 → p1' , 'r1 → p2' , 'r1 → p3' ] , $this->roleEdges ) ;
+        $this->assertSame( [ 'library_readers → p1' , 'library_readers → p2' , 'library_readers → p3' ] , $this->policyEdges ) ;
     }
 
     public function testAPermissionAlreadyThereIsKeptAndGiven() :void
@@ -614,6 +664,19 @@ final class MediaCatalogueRightsTest extends TestCase
         $this->assertSame( 'Sent by hand' , $this->permissions->documents[ 0 ][ Oihana::DESCRIPTION ] ) ;
         $this->assertCount( 1 , $this->permissions->documents ) ;
         $this->assertSame( [] , $this->roleEdges ) ;
+    }
+
+    public function testPublishGivesNothingWhenTheCapabilityIsNotWritten() :void
+    {
+        $rights = $this->unwritten( 'medias:publish.posters' ) ;
+
+        $rights->grant( new Catalogue( 'posters' , 'posters' , [ 'image/webp' ] , 1024 , maxPixels : 1000000 ) ) ;
+
+        $before = $this->roleEdges ;
+
+        $this->assertContains( 'r1 → p1' , $before , 'the superadmin reads it' ) ;
+        $this->assertSame( [] , $rights->publish( self::posters() ) ) ;
+        $this->assertSame( $before , $this->roleEdges ) ;
     }
 
     public function testPublishIsRefusedWithoutARoleOfTheRights() :void

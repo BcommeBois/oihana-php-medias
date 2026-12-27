@@ -29,6 +29,7 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 use Psr\Http\Message\ResponseInterface as Response ;
 
 use tests\oihana\medias\MediaCopiesModel ;
+use tests\oihana\medias\RoomStorage ;
 
 use function oihana\medias\helpers\mediaCopyVersion ;
 
@@ -271,6 +272,22 @@ final class MediasControllerCopiesTest extends MediasControllerTestCase
 
         $this->assertSame( 500 , $response->getStatusCode() ) ;
         $this->assertStringNotContainsString( $this->root , (string) $response->getBody() , 'the path of the storage never reaches the client' ) ;
+    }
+
+    /**
+     * A copy is sent from the disk : one kept elsewhere is a failure of the server, not a copy that is missing.
+     */
+    public function testACopyKeptWhereItCannotBeReadIsAFailure() :void
+    {
+        $key = $this->record( 'photos' , $this->png() ) ;
+
+        $this->storages = new Storages( [ 'disk' => new DiskStorage( $this->root ) ] , [ 'disk' => new RoomStorage( new DiskStorage( $this->cache ) , local : false ) ] ) ;
+
+        $response = $this->content( [ 'catalogue.photos' ] , $key , [ 'size' => 'thumb' ] ) ;
+
+        $this->assertSame( 500 , $response->getStatusCode() ) ;
+        $this->assertStringContainsString( 'is kept where it cannot be read' , (string) $response->getBody() ) ;
+        $this->assertSame( '' , $response->getHeaderLine( 'ETag' ) , 'nothing to keep' ) ;
     }
 
     public function testACopyNeedsTheCopier() :void

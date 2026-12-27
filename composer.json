@@ -163,6 +163,7 @@
     } ,
     "require-dev" : {
         "ext-imagick"        : "*" ,
+        "ext-pcntl"          : "*" ,
         "phpdocumentor/shim" : "^3.8" ,
         "phpstan/phpstan"    : "^2.2" ,
         "phpunit/phpunit"    : "^13.5" ,

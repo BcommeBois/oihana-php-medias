@@ -171,6 +171,23 @@ final class MediasCopiesCommandTest extends TestCase
         $this->assertStringContainsString( '2 could not be made' , $tester->getDisplay() ) ;
     }
 
+    public function testOnlyTheFirstFailuresArePrinted() :void
+    {
+        $this->model->records = [] ;
+
+        for ( $key = 1 ; $key <= 12 ; $key++ )
+        {
+            $this->record( (string) ( 100 + $key ) , 'photos' , str_repeat( 'e' , 64 ) ) ;
+        }
+
+        $tester = $this->tester() ;
+
+        $this->assertSame( 1 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( '24 could not be made' , $tester->getDisplay() ) ;
+        $this->assertSame( MediasCopiesCommand::LINES , substr_count( $tester->getDisplay() , ' · photos · ' ) ) ;
+        $this->assertStringContainsString( '… and 4 more.' , $tester->getDisplay() ) ;
+    }
+
     public function testThePruneListsThenRemoves() :void
     {
         $this->tester()->execute( [] ) ;
@@ -194,6 +211,26 @@ final class MediasCopiesCommandTest extends TestCase
 
         $this->assertSame( 0 , $tester->execute( [ '--prune' => true ] ) ) ;
         $this->assertStringContainsString( 'No copy to remove.' , $tester->getDisplay() ) ;
+    }
+
+    public function testOnlyTheFirstCopiesToRemoveArePrinted() :void
+    {
+        $file = $this->directory . '/old.webp' ;
+
+        file_put_contents( $file , 'old copy' ) ;
+
+        for ( $copy = 1 ; $copy <= 23 ; $copy++ )
+        {
+            $this->copies->put( hash( 'sha256' , (string) $copy ) , $file ) ;
+        }
+
+        $tester = $this->tester() ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--prune' => true , '--yes' => true ] ) ) ;
+        $this->assertSame( MediasCopiesCommand::LINES , substr_count( $tester->getDisplay() , '  disk · ' ) ) ;
+        $this->assertStringContainsString( '… and 3 more.' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '23 copies removed' , $tester->getDisplay() ) ;
+        $this->assertSame( [] , $this->copyKeys() , 'those that are not printed go too' ) ;
     }
 
     public function testTheCommandNeedsTheCopier() :void

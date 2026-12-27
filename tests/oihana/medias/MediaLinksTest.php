@@ -7,6 +7,7 @@ use InvalidArgumentException ;
 use oihana\medias\MediaLinks ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
 use function oihana\http\helpers\signatures\signUrl ;
@@ -100,6 +101,27 @@ final class MediaLinksTest extends TestCase
         new MediaLinks( self::SECRET , 600 , 60 ) ;
     }
 
+    /**
+     * @return array<string, array{0: int, 1: int, 2: string}>
+     */
+    public static function durationsUnderASecond() :array
+    {
+        return
+        [
+            'the default one' => [  0 , 60 , 'A link must live at least one second : ttl 0, maxTtl 60 given.'  ] ,
+            'the longest one' => [ 60 , -1 , 'A link must live at least one second : ttl 60, maxTtl -1 given.' ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'durationsUnderASecond' )]
+    public function testALinkLivesASecondAtLeast( int $ttl , int $maxTtl , string $message ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( $message ) ;
+
+        new MediaLinks( self::SECRET , $ttl , $maxTtl ) ;
+    }
+
     public function testTheConfiguration() :void
     {
         $links = MediaLinks::fromConfig( [ 'links' => [ 'secret' => ' ' . self::SECRET . ' ' , 'ttl' => 60 , 'maxTtl' => 120 ] ] ) ;
@@ -121,6 +143,14 @@ final class MediaLinksTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         MediaLinks::fromConfig( [ 'links' => [ 'ttl' => '3600' ] ] ) ;
+    }
+
+    public function testLinksThatAreNoTableAreRefused() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'The links of the media library must be a table.' ) ;
+
+        MediaLinks::fromConfig( [ 'links' => self::SECRET ] ) ;
     }
 
     public function testALinkBoundToAScopeOpensInThisScopeOnly() :void

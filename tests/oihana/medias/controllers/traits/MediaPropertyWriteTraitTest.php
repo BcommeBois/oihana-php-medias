@@ -337,6 +337,19 @@ final class MediaPropertyWriteTraitTest extends TestCase
         $this->assertSame( [] , $this->links->edges ) ;
     }
 
+    /**
+     * A payload may be the type of the whole body : it names no field, so none is a media.
+     */
+    public function testAPayloadThatIsASingleTypeHasNoMedia() :void
+    {
+        $response = $this->controller( options : [ Arango::PAYLOAD => AQLType::OBJECT ] )->patch( $this->request( HttpMethod::PATCH , [ 'color' => '#22C55E' , 'logo' => '1' ] ) , new SlimResponse() , [ 'id' => '12' ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+        $this->assertSame( 200 , $response->getStatusCode() , (string) $response->getBody() ) ;
+        $this->assertSame( [ [ 'color' => '#22C55E' , 'logo' => '1' ] ] , $this->written , 'the body is written as it is' ) ;
+        $this->assertSame( [] , $this->links->edges ) ;
+    }
+
     public function testAMediaIsNeverDroppedInSilence() :void
     {
         $response = $this->patch( [ 'color' => '#22C55E' , 'logo' => '1' ] , writes : false ) ;

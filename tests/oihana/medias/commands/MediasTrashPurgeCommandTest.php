@@ -3,8 +3,12 @@
 namespace tests\oihana\medias\commands ;
 
 use InvalidArgumentException ;
+use RuntimeException ;
 
+use oihana\arango\enums\Arango ;
 use oihana\files\storage\DiskStorage ;
+use oihana\files\storage\Storage ;
+use oihana\files\storage\StorageInventory ;
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\commands\MediasTrashPurgeCommand ;
@@ -15,6 +19,12 @@ use oihana\medias\MediaPurger ;
 use oihana\medias\MediaShareLinks ;
 use oihana\medias\MediaShares ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\DeleteModel ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
@@ -25,6 +35,7 @@ use Symfony\Component\Console\Tester\CommandTester ;
 
 use tests\oihana\medias\controllers\ControllerContainer ;
 use tests\oihana\medias\MediaDepositsFixtureTrait ;
+use tests\oihana\medias\MediaDepositsModel ;
 use tests\oihana\medias\MediaRecordsModel ;
 use tests\oihana\medias\MediaShareEndsModel ;
 use tests\oihana\medias\MediaSharesModel ;
@@ -41,6 +52,11 @@ use function oihana\files\deleteDirectory ;
 final class MediasTrashPurgeCommandTest extends TestCase
 {
     use MediaDepositsFixtureTrait ;
+
+    /**
+     * What the model of the edges of the shares does.
+     */
+    private const array EDGES = [ CountModel::class , DeleteModel::class , GetModel::class , InsertModel::class , ListModel::class , UpdateModel::class ] ;
 
     /**
      * The records, in memory.
@@ -83,6 +99,14 @@ final class MediasTrashPurgeCommandTest extends TestCase
         $edges->edges[ '9001' ] = [ '_key' => '9001' , '_from' => 'medias_folders/200' , '_to' => 'users/4711' , 'expires' => '2027-01-01T00:00:00Z' ] ;
         $edges->edges[ '9002' ] = [ '_key' => '9002' , '_from' => 'medias_folders/200' , '_to' => 'users/4713' , 'expires' => '2027-02-20T00:00:00Z' ] ;
 
+        return $this->sharesOf( $edges ) ;
+    }
+
+    /**
+     * The shares, over the model of their edges.
+     */
+    private function sharesOf( CountModel&DeleteModel&GetModel&InsertModel&ListModel&UpdateModel $edges ) :MediaShares
+    {
         $ends = new MediaShareEndsModel() ;
 
         return new MediaShares
@@ -95,13 +119,13 @@ final class MediasTrashPurgeCommandTest extends TestCase
         ) ;
     }
 
-    private function tester( ?MediaShares $shares = null , ?MediaShareLinks $links = null , ?MediaDeposits $deposits = null ) :CommandTester
+    private function tester( ?MediaShares $shares = null , ?MediaShareLinks $links = null , ?MediaDeposits $deposits = null , ( CountModel&DeleteModel&ListModel )|null $model = null ) :CommandTester
     {
         $purger = new MediaPurger
         (
             new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 1048576 ) ] ) ,
             new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ,
-            $this->model ,
+            $model ?? $this->model ,
             fn() :string => '2027-03-01T08:00:00.000Z'
         ) ;
 
@@ -140,6 +164,29 @@ final class MediasTrashPurgeCommandTest extends TestCase
         $this->assertSame( [] , $this->model->records ) ;
     }
 
+    /**
+     * One record the base does not remove : it stays, the next one leaves.
+     */
+    public function testAMediaThatCannotBePurgedIsToldAndStopsNothing() :void
+    {
+        $this->model->records[] = [ ...$this->model->records[ 0 ] , Schema::_KEY => '8' , Schema::NAME => 'Older poster' ] ;
+
+        $model = $this->createStubForIntersectionOfInterfaces( [ CountModel::class , DeleteModel::class , ListModel::class ] ) ;
+
+        $model->method( 'list' )->willReturnCallback( $this->model->list( ... ) ) ;
+        $model->method( 'delete' )->willReturnCallback( function( array $init ) :?object
+        {
+            return $init[ Arango::VALUE ] === '7' ? throw new RuntimeException( 'The database is down.' ) : $this->model->delete( $init ) ;
+        }) ;
+
+        $tester = $this->tester( model : $model ) ;
+
+        $this->assertSame( 1 , $tester->execute( [ '--yes' => true ] ) ) ;
+        $this->assertMatchesRegularExpression( '/7 · posters · Old poster .* — failed : The database is down\./' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '1 media purged, 1 failed ; 0 files erased.' , $tester->getDisplay() ) ;
+        $this->assertSame( [ '7' ] , array_column( $this->model->records , Schema::_KEY ) ) ;
+    }
+
     public function testNothingToPurge() :void
     {
         $this->model->records = [] ;
@@ -169,6 +216,48 @@ final class MediasTrashPurgeCommandTest extends TestCase
         $this->assertSame( 0 , $tester->execute( [ '--yes' => true ] ) ) ;
         $this->assertStringContainsString( '1 shares purged' , $tester->getDisplay() ) ;
         $this->assertSame( [ '9002' ] , array_map( strval( ... ) , array_keys( $edges->edges ) ) ) ;
+    }
+
+    public function testNoShareToPurge() :void
+    {
+        $edges  = new MediaSharesModel() ;
+        $shares = $this->shares( $edges ) ;
+
+        unset( $edges->edges[ '9001' ] ) ;
+
+        $tester = $this->tester( $shares ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--yes' => true ] ) ) ;
+        $this->assertStringContainsString( 'No share to purge.' , $tester->getDisplay() ) ;
+        $this->assertStringNotContainsString( 'shares purged' , $tester->getDisplay() ) ;
+        $this->assertCount( 1 , $edges->edges ) ;
+    }
+
+    public function testSharesThatCannotBeReadAreAFailure() :void
+    {
+        $edges = $this->createStubForIntersectionOfInterfaces( self::EDGES ) ;
+
+        $edges->method( 'list' )->willThrowException( new RuntimeException( 'The database is down.' ) ) ;
+
+        $tester = $this->tester( $this->sharesOf( $edges ) ) ;
+
+        $this->assertSame( 1 , $tester->execute( [ '--yes' => true ] ) ) ;
+        $this->assertStringContainsString( 'The expired shares cannot be read : The database is down.' , $tester->getDisplay() ) ;
+        $this->assertSame( [] , $this->model->records , 'the media are purged all the same' ) ;
+    }
+
+    public function testSharesThatCannotBeRemovedAreAFailure() :void
+    {
+        $edges = $this->createStubForIntersectionOfInterfaces( self::EDGES ) ;
+
+        $edges->method( 'list' )->willReturn( [ (object) [ Schema::_KEY => '9001' ] ] ) ;
+        $edges->method( 'delete' )->willThrowException( new RuntimeException( 'The database is down.' ) ) ;
+
+        $tester = $this->tester( $this->sharesOf( $edges ) ) ;
+
+        $this->assertSame( 1 , $tester->execute( [ '--yes' => true ] ) ) ;
+        $this->assertStringContainsString( 'The expired shares cannot be removed : The database is down.' , $tester->getDisplay() ) ;
+        $this->assertStringNotContainsString( 'shares purged' , $tester->getDisplay() ) ;
     }
 
     public function testWithoutTheSharesNoShareIsRead() :void
@@ -247,5 +336,19 @@ final class MediasTrashPurgeCommandTest extends TestCase
         {
             deleteDirectory( $this->files ) ;
         }
+    }
+
+    public function testAWaitingRoomThatCannotBeListedIsAFailure() :void
+    {
+        $this->openLinks() ;
+
+        $storage = $this->createStubForIntersectionOfInterfaces( [ Storage::class , StorageInventory::class ] ) ;
+
+        $storage->method( 'keys' )->willThrowException( new RuntimeException( 'The disk is not mounted.' ) ) ;
+
+        $tester = $this->tester( deposits : new MediaDeposits( new MediaDepositsModel() , $storage , $this->links , $this->catalogues , clock : fn() :string => $this->now ) ) ;
+
+        $this->assertSame( 1 , $tester->execute( [ '--yes' => true ] ) ) ;
+        $this->assertStringContainsString( 'The files without a record cannot be erased : The disk is not mounted.' , $tester->getDisplay() ) ;
     }
 }

@@ -120,6 +120,78 @@ final class MediaExportArchiveTest extends TestCase
         $archive->extract( hash( 'sha256' , 'one' ) , $this->directory . '/missing/content' ) ;
     }
 
+    public function testAFileTheDiskDoesNotTakeWholeIsTold() :void
+    {
+        $archive = MediaExportArchive::open( self::archive( $this->file() , contents : [ 'one' ] ) ) ;
+        $full    = new class
+        {
+            /**
+             * The context PHP gives.
+             *
+             * @var resource|null
+             */
+            public $context ;
+
+            public static string $written = '' ;
+
+            public function stream_open() :bool
+            {
+                return true ;
+            }
+
+            public function stream_write( string $data ) :int
+            {
+                $taken = substr( $data , 0 , 2 - strlen( self::$written ) ) ;
+
+                self::$written .= $taken ;
+
+                return strlen( $taken ) ;
+            }
+        } ;
+
+        stream_wrapper_register( 'full' , $full::class ) ;
+
+        try
+        {
+            $archive->extract( hash( 'sha256' , 'one' ) , 'full://content' ) ;
+            $this->fail( 'The file is not written whole.' ) ;
+        }
+        catch ( FileException $exception )
+        {
+            $this->assertSame( 'The file "full://content" cannot be written.' , $exception->getMessage() ) ;
+            $this->assertSame( 'on' , $full::$written ) ;
+        }
+        finally
+        {
+            stream_wrapper_unregister( 'full' ) ;
+        }
+    }
+
+    /**
+     * An archive may tell a small file and hold a huge one : nothing is written of it.
+     */
+    public function testAFileLargerThanTheArchiveTellsIsNotWritten() :void
+    {
+        $content = str_repeat( 'one ' , 1000 ) ;
+        $told    = pack( 'V' , strlen( $content ) ) ;
+        $file    = self::archive( $this->file() , contents : [ $content ] ) ;
+
+        file_put_contents( $file , str_replace( $told , pack( 'V' , 3 ) , (string) file_get_contents( $file ) , $changed ) ) ;
+
+        $this->assertSame( 2 , $changed , 'before the file, and in the list of the files' ) ;
+
+        try
+        {
+            MediaExportArchive::open( $file )->extract( hash( 'sha256' , $content ) , $this->directory . '/content' ) ;
+            $this->fail( 'The file should be refused.' ) ;
+        }
+        catch ( FileException $exception )
+        {
+            $this->assertStringContainsString( 'is damaged' , $exception->getMessage() ) ;
+            $this->assertStringEqualsFile( $this->directory . '/content' , '' ) ;
+        }
+    }
+
     public function testAFileThatIsNoArchiveIsRefused() :void
     {
         file_put_contents( $this->file() , 'A note.' ) ;

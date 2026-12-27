@@ -15,11 +15,13 @@ use oihana\medias\enums\MediaCatalogueRefusal ;
 use oihana\medias\enums\MediaConfig ;
 use oihana\medias\enums\MediaCopies ;
 use oihana\medias\enums\MediaDuplicates ;
+use oihana\medias\enums\MediaProp ;
 use oihana\medias\exceptions\MediaCatalogueOrderRefusedException ;
 use oihana\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\medias\MediaCatalogues ;
 use oihana\medias\MediaTypes ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\ListModel ;
 
 use org\schema\constants\Schema ;
 
@@ -181,6 +183,13 @@ final class MediaCataloguesTest extends TestCase
         $this->assertSame( [ 'image/*' ] , $document[ MediaCatalogue::MIME_TYPES ] ) ;
         $this->assertNull( $document[ Schema::ALTERNATE_NAME ] ) ;
         $this->assertNull( $catalogues->change( 'avatars' , [ MediaCatalogue::MAX_BYTES => 2048 ] ) ) ;
+    }
+
+    public function testAnEmptyKeyNamesNoCatalogue() :void
+    {
+        $this->model->documents[ '' ] = [ Schema::_KEY => '' , ...self::posters() ] ;
+
+        $this->assertNull( $this->catalogues()->find( '' ) , 'the base is not asked' ) ;
     }
 
     public function testTheCommandRefusesARuleTheCatalogueCannotKeep() :void
@@ -479,6 +488,12 @@ final class MediaCataloguesTest extends TestCase
         $this->assertSame( 'disk' , $this->model->documents[ 'posters' ][ MediaCatalogue::STORAGE ] ) ;
     }
 
+    public function testARouteChangesNothingOfACatalogueThatIsNotThere() :void
+    {
+        $this->assertNull( $this->catalogues()->update( 'avatars' , [ Schema::NAME => 'Avatars' ] ) ) ;
+        $this->assertSame( [] , $this->model->documents ) ;
+    }
+
     public function testARouteNeverChangesAFlag() :void
     {
         $catalogues = $this->catalogues() ;
@@ -618,6 +633,35 @@ final class MediaCataloguesTest extends TestCase
         }
     }
 
+    /**
+     * @return array<string, array{mixed, string}>
+     */
+    public static function unreadableDocuments() :array
+    {
+        return
+        [
+            'a text'            => [ 'notes'                                    , 'The catalogue n° 2 must be a table.'               ] ,
+            'nothing'           => [ null                                       , 'The catalogue n° 2 must be a table.'               ] ,
+            'no key'            => [ self::posters()                            , 'The catalogue n° 2 must have a key, as a string.' ] ,
+            'a key not a text'  => [ [ Schema::_KEY => 7 , ...self::posters() ] , 'The catalogue n° 2 must have a key, as a string.' ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'unreadableDocuments' )]
+    public function testAnImportTellsWhichCatalogueCannotBeReadAndWritesNothing( mixed $document , string $message ) :void
+    {
+        try
+        {
+            $this->catalogues()->import( [ [ Schema::_KEY => 'posters' , ...self::posters() ] , $document ] , true ) ;
+            $this->fail( 'The import should be refused.' ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            $this->assertSame( $message , $exception->getMessage() ) ;
+            $this->assertSame( [] , $this->model->documents ) ;
+        }
+    }
+
     public function testAnImportRefusesACatalogueNamedTwice() :void
     {
         $this->expectException( InvalidArgumentException::class ) ;
@@ -652,6 +696,26 @@ final class MediaCataloguesTest extends TestCase
         (
             [ 'posters' => [ MediaCatalogues::COUNT => 3 , MediaCatalogues::TRASH => 1 , MediaCatalogues::BYTES => 4096 , MediaCatalogues::TRASH_BYTES => 1024 ] ] ,
             $this->catalogues()->usage()
+        ) ;
+    }
+
+    public function testTheUsageLeavesOutARowThatNamesNoCatalogue() :void
+    {
+        $records = $this->createStub( ListModel::class ) ;
+
+        $records->method( 'list' )->willReturn
+        ([
+            (object) [ MediaProp::CATALOGUE => null , MediaCatalogues::COUNT => 9 ] ,
+            'posters' ,
+            (object) [ MediaProp::CATALOGUE => 'notes' , MediaCatalogues::COUNT => 2 , MediaCatalogues::BYTES => 100 ] ,
+        ]) ;
+
+        $catalogues = new MediaCatalogues( $this->model , $records , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) ) ;
+
+        $this->assertSame
+        (
+            [ 'notes' => [ MediaCatalogues::COUNT => 2 , MediaCatalogues::TRASH => 0 , MediaCatalogues::BYTES => 100 , MediaCatalogues::TRASH_BYTES => 0 ] ] ,
+            $catalogues->usage()
         ) ;
     }
 

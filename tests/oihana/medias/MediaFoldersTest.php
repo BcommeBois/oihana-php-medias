@@ -141,6 +141,18 @@ final class MediaFoldersTest extends TestCase
         $this->assertFalse( $this->records->manies[ 0 ][ Arango::TOUCH ] , 'no content was edited' ) ;
     }
 
+    public function testAPathThatCannotBeReadIsNotCarried() :void
+    {
+        $broken = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' , 102 ] ] ;
+
+        $this->records->records[] = $broken ;
+        $this->records->records[] = [ Schema::_KEY => '2' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ;
+
+        $this->assertSame( 2 , $this->tree()->carry( '101' , [ '103' ] ) , 'one folder, one media' ) ;
+        $this->assertSame( $broken , $this->records->records[ 0 ] , 'left as it is' ) ;
+        $this->assertSame( [ '103' , '101' ] , $this->records->records[ 1 ][ MediaProp::ANCESTORS ] ) ;
+    }
+
     public function testAFolderMovedToTheRootShortensThePath() :void
     {
         $this->records->records[] = [ Schema::_KEY => '1' , Schema::IS_PART_OF => '102' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] ] ;
@@ -331,6 +343,15 @@ final class MediaFoldersTest extends TestCase
         $this->tree()->settle( MediaShareObject::MEDIA , '1' , '101' , '101' ) ;
 
         $this->assertCount( $count , $this->records->manies , 'already right : nothing is written' ) ;
+    }
+
+    public function testAFolderWrittenWhileItsParentWasClosedIsSettled() :void
+    {
+        $this->folders->folders[ 1 ][ MediaProp::CLOSED_IN ] = '101' ;
+
+        $this->assertSame( '101' , $this->tree()->settle( MediaShareObject::FOLDER , '102' , '101' , null ) ) ;
+        $this->assertSame( '101' , $this->folders->folders[ 2 ][ MediaProp::CLOSED_IN ] ?? null ) ;
+        $this->assertSame( [] , $this->records->manies , 'no media is written' ) ;
     }
 
     public function testClosingNeedsATransaction() :void

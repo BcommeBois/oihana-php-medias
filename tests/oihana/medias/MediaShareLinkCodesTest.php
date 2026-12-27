@@ -3,6 +3,7 @@
 namespace tests\oihana\medias ;
 
 use InvalidArgumentException ;
+use Memcached ;
 
 use oihana\medias\exceptions\MediaShareCodesUnavailableException ;
 use oihana\medias\MediaShareLinkCodes ;
@@ -152,6 +153,36 @@ final class MediaShareLinkCodesTest extends TestCase
         $this->assertSame( [ 0 , 0 , 0 , 0 ] , array_slice( $waits , 0 , 4 ) ) ;
         $this->assertGreaterThan( 0 , $waits[ 4 ] , 'the sixth of the hour' ) ;
         $this->assertLessThanOrEqual( 3600 , $waits[ 4 ] ) ;
+    }
+
+    /**
+     * A cache where another visitor makes the count between the moment it is missed and the moment it is made.
+     *
+     * @param int|false $count The count, once made by the other.
+     */
+    private function outrun( int|false $count ) :Memcached
+    {
+        $memcached = $this->createStub( Memcached::class ) ;
+
+        $memcached->method( 'add'              )->willReturnOnConsecutiveCalls( true , false ) ; // the pause, then the count
+        $memcached->method( 'increment'        )->willReturnOnConsecutiveCalls( false , $count ) ;
+        $memcached->method( 'getResultMessage' )->willReturn( 'SERVER IS DOWN' ) ;
+
+        return $memcached ;
+    }
+
+    public function testTheCountAnotherVisitorMakesFirstIsGoneOnWith() :void
+    {
+        $this->assertSame( 0 , new MediaShareLinkCodes( $this->outrun( 2 ) )->ask( '9001' ) ) ;
+        $this->assertGreaterThan( 0 , new MediaShareLinkCodes( $this->outrun( 6 ) )->ask( '9001' ) , 'the sixth of the hour' ) ;
+    }
+
+    public function testACountThatCannotBeMadeNorReadIsAFailure() :void
+    {
+        $this->expectException( MediaShareCodesUnavailableException::class ) ;
+        $this->expectExceptionMessage( 'SERVER IS DOWN' ) ;
+
+        new MediaShareLinkCodes( $this->outrun( false ) )->ask( '9001' ) ;
     }
 
     public function testACodeWhoseMailDidNotLeaveIsForgotten() :void

@@ -2,9 +2,11 @@
 
 namespace tests\oihana\medias\controllers ;
 
+use InvalidArgumentException ;
 use ReflectionClass ;
 use RuntimeException ;
 
+use oihana\arango\enums\Arango ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\RequestAttribute ;
@@ -13,9 +15,16 @@ use oihana\medias\Catalogues ;
 use oihana\medias\controllers\MediaSharesController ;
 use oihana\medias\MediaShareNotifier ;
 use oihana\medias\MediaShares ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\DocumentsModel ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
@@ -85,33 +94,8 @@ final class MediaSharesControllerTest extends TestCase
 
     protected function setUp() :void
     {
-        $this->edges = new MediaSharesModel() ;
-
-        $this->shares = new MediaShares
-        (
-            $this->edges ,
-            [
-                'folder' => new MediaShareEndsModel
-                ([
-                    '200' => [ 'name' => 'Decks' , 'catalogue' => 'posters'  ] ,
-                    '201' => [ 'name' => 'Paid'  , 'catalogue' => 'invoices' ] ,
-                ]) ,
-                'media' => new MediaShareEndsModel
-                ([
-                    '100042' => [ 'name' => 'deck.jpg' , 'catalogue' => 'posters' , 'owner' => self::USER       , 'trashed' => null ] ,
-                    '100044' => [ 'name' => 'pine.jpg' , 'catalogue' => 'posters' , 'owner' => self::OTHER_USER , 'trashed' => null ] ,
-                ]) ,
-                'user' => new MediaShareEndsModel
-                ([
-                    self::USER => [ 'givenName' => 'Lea'  , 'familyName' => 'Dubois' , 'status' => 'active' ] ,
-                    '4711'     => [ 'givenName' => 'Paul' , 'familyName' => 'Martin' , 'status' => 'active' , 'email' => 'paul@example.org' ] ,
-                ]) ,
-                'role' => new MediaShareEndsModel( [ 'sellers' => [ 'name' => 'Sellers' ] ] ) ,
-            ] ,
-            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
-            new MediaShareEndsModel() ,
-            static fn() :string => '2027-01-12T08:00:00.000Z'
-        ) ;
+        $this->edges  = new MediaSharesModel() ;
+        $this->shares = $this->sharesOf( $this->edges ) ;
     }
 
     /**
@@ -234,6 +218,38 @@ final class MediaSharesControllerTest extends TestCase
         $this->assertIsString( $result[ '_key' ] ?? null ) ;
 
         return $result[ '_key' ] ;
+    }
+
+    /**
+     * The shares, over the model that keeps them.
+     */
+    private function sharesOf( CountModel&DeleteModel&GetModel&InsertModel&ListModel&UpdateModel $edges ) :MediaShares
+    {
+        return new MediaShares
+        (
+            $edges ,
+            [
+                'folder' => new MediaShareEndsModel
+                ([
+                    '200' => [ 'name' => 'Decks' , 'catalogue' => 'posters'  ] ,
+                    '201' => [ 'name' => 'Paid'  , 'catalogue' => 'invoices' ] ,
+                ]) ,
+                'media' => new MediaShareEndsModel
+                ([
+                    '100042' => [ 'name' => 'deck.jpg' , 'catalogue' => 'posters' , 'owner' => self::USER       , 'trashed' => null ] ,
+                    '100044' => [ 'name' => 'pine.jpg' , 'catalogue' => 'posters' , 'owner' => self::OTHER_USER , 'trashed' => null ] ,
+                ]) ,
+                'user' => new MediaShareEndsModel
+                ([
+                    self::USER => [ 'givenName' => 'Lea'  , 'familyName' => 'Dubois' , 'status' => 'active' ] ,
+                    '4711'     => [ 'givenName' => 'Paul' , 'familyName' => 'Martin' , 'status' => 'active' , 'email' => 'paul@example.org' ] ,
+                ]) ,
+                'role' => new MediaShareEndsModel( [ 'sellers' => [ 'name' => 'Sellers' ] ] ) ,
+            ] ,
+            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+            new MediaShareEndsModel() ,
+            static fn() :string => '2027-01-12T08:00:00.000Z'
+        ) ;
     }
 
     public function testAManagerSharesAFolder() :void
@@ -652,5 +668,59 @@ final class MediaSharesControllerTest extends TestCase
 
         $this->assertSame( 201 , $this->ask( 'post' , [] , 'media' , '100042' , $body )->getStatusCode() ) ;
         $this->assertSame( 404 , $this->ask( 'post' , [] , 'media' , '100044' , $body )->getStatusCode() , 'not his' ) ;
+    }
+
+    public function testABodyThatSaysNothingIsRefused() :void
+    {
+        $key = $this->share( 'folder' , '200' ) ;
+
+        foreach ( [ $this->ask( 'post' , self::MANAGER , 'folder' , '200' ) , $this->ask( 'patch' , self::MANAGER , null , $key , [] ) ] as $response )
+        {
+            $this->assertSame( 422 , $response->getStatusCode() ) ;
+            $this->assertStringContainsString( 'The body says nothing.' , (string) $response->getBody() ) ;
+        }
+
+        $this->assertSame( [ $key ] , array_map( strval( ... ) , array_keys( $this->edges->edges ) ) ) ;
+        $this->assertSame( 'view' , $this->edges->edges[ $key ][ 'role' ] ?? null ) ;
+    }
+
+    /**
+     * A mail leads to a share by its key : without one, it would lead nowhere.
+     */
+    public function testAShareWrittenWithoutAKeyTellsNobody() :void
+    {
+        $edges = $this->createStubForIntersectionOfInterfaces( [ CountModel::class , DeleteModel::class , GetModel::class , InsertModel::class , ListModel::class , UpdateModel::class ] ) ;
+
+        $edges->method( 'insert' )->willReturnCallback( static fn( array $init = [] ) :object => (object) $init[ Arango::DOC ] ) ;
+
+        $this->shares = $this->sharesOf( $edges ) ;
+
+        $this->notifier() ;
+
+        $response = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'user' , 'recipient' => '4711' , 'role' => 'view' , 'notify' => true ] ) ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertSame( 0 , $this->sent ) ;
+    }
+
+    /**
+     * @param array<string, mixed> $init
+     */
+    #[DataProvider( 'missing' )]
+    public function testTheControllerNeedsTheSharesAndAKnownType( array $init , string $message ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( $message ) ;
+
+        new MediaSharesController( ControllerContainer::create( [ 'shares' => $this->shares ] ) , [ MediaSharesController::CATALOGUES => new Catalogues() , ...$init ] ) ;
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function missing() :iterable
+    {
+        yield 'no shares'       => [ [] , 'needs the shares' ] ;
+        yield 'an unknown type' => [ [ MediaSharesController::SHARES => 'shares' , MediaSharesController::TYPE => 'shop' ] , 'The type of the controller of the shares is a folder, a media, or none.' ] ;
     }
 }

@@ -6,11 +6,14 @@ use InvalidArgumentException ;
 
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
+use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaStorageChange ;
 use oihana\medias\enums\MediaStorageDriver ;
 use oihana\medias\enums\MediaStorageRefusal ;
 use oihana\medias\exceptions\MediaStorageRefusedException ;
 use oihana\medias\MediaStorages ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\ListModel ;
 
 use org\schema\constants\Schema ;
 
@@ -139,6 +142,13 @@ final class MediaStoragesTest extends TestCase
         $this->assertSame( 1 , $this->model->writes ) ;
     }
 
+    public function testAnEmptyKeyIsNeverAskedToTheBase() :void
+    {
+        $this->model->documents[ '' ] = $this->disk() ;
+
+        $this->assertNull( $this->storages()->find( '' ) ) ;
+    }
+
     /**
      * @return array<string, array{0: string, 1: array<string, mixed>}>
      */
@@ -180,6 +190,14 @@ final class MediaStoragesTest extends TestCase
         }
     }
 
+    public function testAStorageWithoutARootIsRefused() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'The storage "disk" must have a root directory.' ) ;
+
+        $this->storages()->create( 'disk' , [ MediaStorage::DRIVER => MediaStorageDriver::DISK ] ) ;
+    }
+
     public function testTheCommandChangesTheDirectories() :void
     {
         $storages = $this->storages() ;
@@ -206,6 +224,18 @@ final class MediaStoragesTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         $storages->change( 'disk' , [ MediaStorage::ROOT => $this->directory . '/missing' ] ) ;
+    }
+
+    public function testAnEmptyBodyIsRefused() :void
+    {
+        $storages = $this->storages() ;
+
+        $storages->create( 'disk' , $this->disk() ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'The body changes nothing.' ) ;
+
+        $storages->change( 'disk' , [] ) ;
     }
 
     public function testARouteChangesTheLabels() :void
@@ -411,6 +441,23 @@ final class MediaStoragesTest extends TestCase
         ) ;
     }
 
+    public function testTheRecordsWithoutAStorageAreCountedInNone() :void
+    {
+        $this->records->counts = [ 'disk' => 3 ] ;
+
+        $records = $this->createStubForIntersectionOfInterfaces( [ CountModel::class , ListModel::class ] ) ;
+
+        $records->method( 'list' )->willReturnCallback
+        (
+            fn( array $init = [] ) :array => [ (object) [ MediaProp::STORAGE => null , MediaStorages::COUNT => 7 ] , 'lost' , ...$this->records->list( $init ) ]
+        ) ;
+
+        $usage = new MediaStorages( $this->model , $records , new Catalogues() )->usage() ;
+
+        $this->assertSame( [ 'disk' ] , array_keys( $usage ) ) ;
+        $this->assertSame( 3 , $usage[ 'disk' ][ MediaStorages::COUNT ] ) ;
+    }
+
     public function testTheUsageCountsOutOfTheTrashAndTheTrashApartInOneReading() :void
     {
         $this->storages()->usage() ;
@@ -454,6 +501,16 @@ final class MediaStoragesTest extends TestCase
 
         $this->assertSame( $this->directory . '/files' , $storages->all()[ 0 ][ MediaStorage::ROOT ] , 'without a project, as written' ) ;
         $this->assertSame( $this->directory . '/files' , $storages->all( '/elsewhere' )[ 0 ][ MediaStorage::ROOT ] , 'out of the project, as written' ) ;
+    }
+
+    public function testTheExportLeavesADirectoryThatIsNotGivenAndAProjectAtTheRootOfTheDisk() :void
+    {
+        $storages = $this->storages() ;
+
+        $storages->create( 'disk' , $this->disk() ) ;
+
+        $this->assertNull( $storages->all( $this->directory )[ 0 ][ MediaStorage::CACHE ] , 'no directory of copies' ) ;
+        $this->assertSame( $this->directory . '/files' , $storages->all( '/' )[ 0 ][ MediaStorage::ROOT ] ) ;
     }
 
     public function testTheImportTellsWhatChangesBeforeItWrites() :void

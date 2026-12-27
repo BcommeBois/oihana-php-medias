@@ -173,7 +173,10 @@ final readonly class MediaDepositDoctor
 
         if ( $file === false )
         {
+            // tempnam() fails only when the temporary directory of the system cannot be written either.
+            // @codeCoverageIgnoreStart
             throw new FileException( 'No temporary file can be made.' ) ;
+            // @codeCoverageIgnoreEnd
         }
 
         try

@@ -24,6 +24,11 @@ use oihana\medias\MediaProperties ;
 use oihana\medias\MediaResource ;
 use oihana\medias\MediaResources ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateManyModel ;
+use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
@@ -88,6 +93,13 @@ final class MediaCataloguesControllerIconTest extends TestCase
      * @var list<array<mixed>>
      */
     private array $readings = [] ;
+
+    /**
+     * The rows the model of the icons returns before the catalogues ; none by default.
+     *
+     * @var list<mixed>
+     */
+    private array $strays = [] ;
 
     protected function setUp() :void
     {
@@ -241,6 +253,36 @@ final class MediaCataloguesControllerIconTest extends TestCase
         $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $this->ask( 'post' , body : [ Schema::_KEY => 'plans' , ...self::rules() , MediaCatalogue::ICON => '1' ] )[ 0 ] ) ;
         $this->assertArrayHasKey( 'plans' , $this->model->documents ) ;
         $this->assertSame( [] , $this->icons( 'plans' ) ) ;
+    }
+
+    /**
+     * The icon is thrown away while the catalogue is changed : the caller is told, the rest of the change is written.
+     */
+    public function testAnIconThatLeavesDuringAChangeIsTold() :void
+    {
+        $model = $this->createStubForIntersectionOfInterfaces( [ GetModel::class , InsertModel::class , ListModel::class , UpdateManyModel::class , UpdateModel::class ] ) ;
+
+        $model->method( 'get'    )->willReturnCallback( fn( array $init = [] ) :?object => $this->model->get( $init ) ) ;
+        $model->method( 'list'   )->willReturnCallback( fn( array $init = [] ) :array => $this->model->list( $init ) ) ;
+        $model->method( 'update' )->willReturnCallback( function( array $init = [] ) :mixed
+        {
+            $this->medias->records[ 0 ][ 'trashed' ] = '2030-01-02T10:00:00Z' ;
+
+            return $this->model->update( $init ) ;
+        }) ;
+
+        $this->catalogues = new MediaCatalogues( $model , new MediaCatalogueRecordsModel() , new Storages( [ 'disk' => new DiskStorage( sys_get_temp_dir() ) ] ) ) ;
+
+        $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $this->patch( [ MediaCatalogue::COLOR => '#22C55E' , MediaCatalogue::ICON => '1' ] )[ 0 ] ) ;
+        $this->assertSame( '#22C55E' , $this->model->documents[ 'notes' ][ MediaCatalogue::COLOR ] ?? null ) ;
+        $this->assertSame( [] , $this->icons( 'notes' ) ) ;
+    }
+
+    public function testARowThatIsNoCatalogueHidesNoIcon() :void
+    {
+        $this->strays = [ null , 'notes' ] ;
+
+        $this->assertSame( '1' , $this->patch( [ MediaCatalogue::ICON => '1' ] )[ 1 ][ MediaCatalogue::ICON ][ Schema::_KEY ] ?? null ) ;
     }
 
     /**
@@ -426,7 +468,7 @@ final class MediaCataloguesControllerIconTest extends TestCase
         {
             $this->readings[] = $init ;
 
-            $records = [] ;
+            $records = $this->strays ;
 
             foreach ( array_keys( $this->model->documents ) as $key )
             {

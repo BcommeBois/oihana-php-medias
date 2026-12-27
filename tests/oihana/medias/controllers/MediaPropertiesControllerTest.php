@@ -3,6 +3,7 @@
 namespace tests\oihana\medias\controllers ;
 
 use Generator ;
+use InvalidArgumentException ;
 use ReflectionClass ;
 use ReflectionMethod ;
 
@@ -316,6 +317,32 @@ final class MediaPropertiesControllerTest extends TestCase
 
         $this->assertSame( $review   , $reflection->getProperty( 'review'   )->getValue( $controller ) ) ;
         $this->assertSame( $attacher , $reflection->getProperty( 'attacher' )->getValue( $controller ) ) ;
+    }
+
+    public function testNeedsTheProperties() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'needs the properties' ) ;
+
+        new MediaPropertiesController( ControllerContainer::create() , [ MediaPropertiesController::REVIEW => new MediaPropertyReview( $this->links , 'models:medias' ) ] ) ;
+    }
+
+    public function testAPropertyThatCannotBeReadIsNotMeasured() :void
+    {
+        $this->documents->documents[ 'shops.logo' ] = [ '_key' => 'shops.logo' , 'resource' => 'shops' , 'name' => 'logo' , 'catalogues' => [] ] ;
+
+        $this->links->medias = [ '1' => [ '_key' => '1' , 'catalogue' => 'posters' , 'nature' => 'hosted' , 'encodingFormat' => 'image/png' , 'contentSize' => 5000 , 'width' => 640 , 'height' => 480 ] ] ;
+        $this->links->edges  = [ '7000' => [ '_key' => '7000' , '_from' => 'places/12' , '_to' => 'medias/1' , 'additionalType' => 'shops' , 'property' => 'photos' , 'position' => 0 ] ] ;
+
+        $this->review = new MediaPropertyReview( $this->links , 'models:medias' ) ;
+
+        $init   = [] ;
+        $result = [ (object) [ '_key' => 'shops.logo' , 'catalogues' => [] ] , (object) [ '_key' => 'shops.photos' , 'catalogues' => [ 'posters' ] ] ] ;
+
+        new ReflectionMethod( MediaPropertiesController::class , 'afterModelCall' )->invokeArgs( $this->controller() , [ null , &$init , &$result ] ) ;
+
+        $this->assertObjectNotHasProperty( 'mediaCount' , $result[ 0 ] ) ;
+        $this->assertSame( 1 , $result[ 1 ]->mediaCount ?? null , 'the one beside is' ) ;
     }
 
     public function testAPropertyTheApplicationNeedsIsNeitherRemovedNorStopped() :void

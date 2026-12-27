@@ -7,6 +7,7 @@ use InvalidArgumentException ;
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\enums\MediaPropertyChange ;
+use oihana\medias\enums\MediaPropertyIssue ;
 use oihana\medias\enums\MediaPropertyRefusal ;
 use oihana\medias\exceptions\MediaPropertyRefusedException ;
 use oihana\medias\MediaProperties ;
@@ -80,6 +81,40 @@ final class MediaPropertiesTest extends TestCase
 
         $this->assertNull( $this->properties->create( [ ...self::photos() , 'max' => 3 ] ) ) ;
         $this->assertSame( 12 , $this->model->documents[ 'shops.photos' ][ 'max' ] ) ;
+    }
+
+    public function testAnEmptyKeyIsNeverAskedToTheBase() :void
+    {
+        $this->model->documents[ '' ] = self::photos() ;
+
+        $this->assertNull( $this->properties->find( '' ) ) ;
+    }
+
+    public function testTellsWhetherTheResourcesOfItsTypeShowAProperty() :void
+    {
+        $properties = new MediaProperties
+        (
+            $this->model ,
+            new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' , fields : [ 'logo' => false , 'photos' => true ] ) ] ) ,
+            new Catalogues( [] )
+        ) ;
+
+        $this->assertTrue ( $properties->declared( self::photos() ) ) ;
+        $this->assertFalse( $properties->declared( [ ...self::photos() , 'name' => 'plan' ] ) , 'a property the type does not show' ) ;
+        $this->assertFalse( $properties->declared( [ ...self::photos() , 'resource' => 'customers' ] ) , 'a type that is not declared' ) ;
+        $this->assertNull ( $properties->declared( [ 'name' => 'photos' ] ) , 'read without its type' ) ;
+        $this->assertNull ( $this->properties->declared( self::photos() ) , 'a type that does not tell what it shows' ) ;
+    }
+
+    public function testTellsWhatGoesWrongWithItsCataloguesThenWithItsType() :void
+    {
+        $this->assertSame( [] , $this->properties->issues( self::photos() ) ) ;
+        $this->assertSame
+        (
+            [ MediaPropertyIssue::UNKNOWN_CATALOGUE , MediaPropertyIssue::UNKNOWN_RESOURCE ] ,
+            $this->properties->issues( [ ...self::photos() , 'resource' => 'customers' , 'catalogues' => [ 'posters' , 'gone' ] ] )
+        ) ;
+        $this->assertSame( [] , $this->properties->issues( [ ...self::photos() , 'catalogues' => 'gone' ] ) , 'catalogues that are no list name none' ) ;
     }
 
     /**

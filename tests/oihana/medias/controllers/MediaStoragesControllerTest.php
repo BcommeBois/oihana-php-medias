@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias\controllers ;
 
+use InvalidArgumentException ;
 use ReflectionClass ;
 
 use oihana\auth\CapabilityEnforcerInterface ;
@@ -259,5 +260,36 @@ final class MediaStoragesControllerTest extends TestCase
     public function testAStorageThatIsNotThereIsNotFound() :void
     {
         $this->assertSame( 404 , $this->ask( 'patch' , [ HttpMethod::PATCH ] , 'cloud' , [ Schema::NAME => 'Cloud' ] )[ 0 ] ) ;
+    }
+
+    public function testAChangeOfTheRoomByNobodyIsRefused() :void
+    {
+        $request  = new ServerRequestFactory()->createServerRequest( 'PATCH' , '/medias/storages/disk' )->withParsedBody( [ MediaStorage::MIN_FREE_BYTES => 5 ] ) ;
+        $response = $this->controller( [ HttpMethod::PATCH , 'FIELDS:rules.update' ] )->patch( $request , new SlimResponse() , [ 'id' => 'disk' ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+        $this->assertRefused( 403 , 'rules' , [ $response->getStatusCode() , json_decode( (string) $response->getBody() , true ) ] ) ;
+        $this->assertSame( 1000 , $this->model->documents[ 'disk' ][ MediaStorage::MIN_FREE_BYTES ] ) ;
+    }
+
+    /**
+     * The container holds the storages, the options name their service.
+     */
+    public function testReadsTheStoragesInTheContainer() :void
+    {
+        $controller = new MediaStoragesController( ControllerContainer::create( [ MediaStorages::class => $this->storages ] ) , [ MediaStoragesController::STORAGES => MediaStorages::class ] ) ;
+        $response   = $controller->get( new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/storages/disk' ) , new SlimResponse() , [ 'id' => 'disk' ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+        $this->assertSame( 200 , $response->getStatusCode() ) ;
+        $this->assertStringContainsString( '"_key":"disk"' , (string) $response->getBody() ) ;
+    }
+
+    public function testNeedsTheStorages() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'needs the storages' ) ;
+
+        new MediaStoragesController( ControllerContainer::create() ) ;
     }
 }

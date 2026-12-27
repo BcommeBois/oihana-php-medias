@@ -5,6 +5,7 @@ namespace tests\oihana\medias ;
 use InvalidArgumentException ;
 
 use oihana\files\storage\DiskStorage ;
+use oihana\files\storage\Storage ;
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\enums\MediaExifData ;
@@ -223,6 +224,45 @@ final class MediaRecorderPhotoDataTest extends TestCase
         {
             $this->assertArrayNotHasKey( $property , $record , $property ) ;
         }
+    }
+
+    public function testAPhotoWhoseDataAreAllDroppedFillsNothing() :void
+    {
+        $record = $this->record( self::phonePhoto( $this->directory ) , array_fill_keys( MediaPhotoData::enums() , MediaPhotoRule::DROP ) ) ;
+
+        foreach ( [ Schema::CONTENT_LOCATION , Schema::EXIF_DATA , Schema::DATE_CREATED , Schema::CAPTION , Schema::KEYWORDS ] as $property )
+        {
+            $this->assertArrayNotHasKey( $property , $record , $property ) ;
+        }
+
+        $this->assertSame( 40 , $record[ Schema::WIDTH ] , 'its dimensions are no choice' ) ;
+    }
+
+    /**
+     * The file sent is a temporary one : it may be gone once it is stored, before its data are read.
+     */
+    public function testAPhotoThatCanNoLongerBeReadOnceStoredKeepsItsRecord() :void
+    {
+        $storage = $this->createStub( Storage::class ) ;
+
+        $storage->method( 'put' )->willReturnCallback( static fn( string $key , string $file ) :bool => unlink( $file ) ) ;
+
+        $recorder = new MediaRecorder
+        (
+            new Catalogues( [ new Catalogue( 'sites' , 'Sites' , [ 'image/*' ] , 1048576 , maxPixels : 1000000 ) ] ) ,
+            new Storages( [ 'disk' => $storage ] ) ,
+            $this->model
+        ) ;
+
+        $recorder->record( catalogue : 'sites' , file : self::phonePhoto( $this->directory ) , provenance : MediaProvenance::UPLOADED , fields : [ Schema::NAME => 'north.jpg' ] ) ;
+
+        $this->assertCount( 1 , $this->model->records ) ;
+
+        $record = $this->model->records[ 0 ] ;
+
+        $this->assertSame( [ 'north.jpg' , 40 , 20 ] , [ $record[ Schema::NAME ] , $record[ Schema::WIDTH ] , $record[ Schema::HEIGHT ] ] ) ;
+        $this->assertArrayNotHasKey( Schema::CAPTION   , $record ) ;
+        $this->assertArrayNotHasKey( Schema::EXIF_DATA , $record ) ;
     }
 
     public function testTheFileStoredKeepsItsDataAsItCame() :void
