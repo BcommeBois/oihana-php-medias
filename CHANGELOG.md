@@ -26,6 +26,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
   `MediaPortraits` takes the model of the persons (`persons`, optional). The name is the one of the person when the photo is
   sent. Without the model, or for a person without a name, a photo has no name, as before. The function `mediaPersonName()`
   names a person.
+- 2026-12-27 — A wiki, in English and in French : getting started, catalogues, storages, folders and trash, shares, links,
+  properties, security and rights, commands, tests. `composer wiki:links` checks its links and their anchors, and the CI runs
+  it.
 
 ### Changed
 

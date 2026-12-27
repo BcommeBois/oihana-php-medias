@@ -25,6 +25,7 @@ composer test            # the suite (PHPUnit, strict mode)
 composer phpstan         # PHPStan, level max, without a baseline
 composer coverage        # the suite and its coverage (text, Clover and HTML under build/coverage/)
 composer coverage:md     # the same, then a readable summary : build/coverage/COVERAGE.md
+composer wiki:links      # the links of the wiki, and their anchors
 ```
 
 The suite runs in **strict mode** : a warning, a test that asserts nothing and a skipped test all fail the run.
@@ -43,3 +44,8 @@ on demand. `composer coverage:md` also keeps a small local log, to show what cha
 - One function by file, in `helpers/`, registered under `autoload.files` in `composer.json`, with its own test.
 - No bare string for a key, a reason or an option : a constant of `enums/`.
 - The change is told in `CHANGELOG.md`, under `[Unreleased]`, in the same commit.
+
+## Wiki
+
+The guides live in `wiki/en/` and `wiki/fr/`, the same pages with the same sections. A change of behaviour goes to both, in the
+same commit, and an example is run before it is written.

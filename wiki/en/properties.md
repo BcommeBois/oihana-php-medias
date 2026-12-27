@@ -1,0 +1,117 @@
+# Properties
+
+![Language](https://img.shields.io/badge/language-English-blue)
+
+A **property** links media to a record of the application : the logo of a shop, the photos of a product, the manual of a machine.
+
+## An example
+
+A shop has a logo and photos. Two declarations are needed, one in the code, the other in the data.
+
+**In the code**, the resource : which collection, which model, which routes.
+
+```php
+use oihana\medias\MediaResource ;
+
+$shops = MediaResource::fromArray( 'shops' ,
+[
+    MediaResource::COLLECTION => 'shops' ,
+    MediaResource::MODEL      => 'models:shops' ,
+    MediaResource::PATH       => '/shops' ,
+    MediaResource::FIELDS     => [ 'logo' => false , 'photos' => true ] ,
+]) ;
+```
+
+`FIELDS` announces what the record shows : `false` for a single media, `true` for a list.
+
+**In the data**, the property and its rules. An administrator may change them without a deployment :
+
+```php
+use oihana\medias\enums\MediaPropertyField ;
+use oihana\medias\MediaProperty ;
+
+$photos = MediaProperty::fromArray
+([
+    MediaPropertyField::RESOURCE   => 'shops' ,
+    MediaPropertyField::NAME       => 'photos' ,
+    MediaPropertyField::MAX        => 20 ,
+    MediaPropertyField::CATALOGUES => [ 'posters' ] ,
+    MediaPropertyField::MIN_WIDTH  => 800 ,
+]) ;
+
+$photos->key()    ; // 'shops.photos'
+$photos->isList() ; // true
+```
+
+## The rules of a property
+
+| Key | Purpose |
+|---|---|
+| `max` | `1` for a single media, more for an ordered list |
+| `catalogues` | The catalogues the media is chosen from |
+| `mimeTypes`, `maxBytes` | Limits narrower than those of the catalogue. Never wider |
+| `minWidth`, `minHeight` | Smallest dimensions, against a blurred image. A SVG always passes them |
+| `required` | The record needs this media : it is replaced, never taken out |
+| `onRemove` | What becomes of the media that leaves (see below) |
+| `active` | When `false`, nothing new is linked |
+| `system` | The application needs it : neither removed nor closed |
+
+## Write and read
+
+`MediaDocumentsController` writes the media with the rest of the record. A single request changes the name and the logo :
+
+```http
+PATCH /shops/12
+
+{ "name" : "North shop" , "logo" : "1048576" }
+```
+
+`logo` is the key of the media, and `null` takes it out. When the media is refused, **nothing** is written, not even the name : the answer gives the reason (`reason`) and the field at fault (`property`).
+
+To show these media in the record, the ArangoDB model declares one relation by property :
+
+```php
+AQL::BINDS  => mediaRelationBinds() ,
+AQL::EDGES  => [ 'logo' => mediaPropertyRelation( 'shopHasMedia' , 'logo' , '/medias' ) ] ,
+AQL::FIELDS => mediaPropertyField( $fields , 'logo' , false ) ,
+```
+
+A record only shows the media its reader may read. For the others, the field is empty, without an error.
+
+`MediaAttachmentsController` also gives routes of their own, `/shops/12/medias`, to add a photo to a gallery, move it or take it out. In the code, `MediaAttacher` does the same :
+
+```php
+$attacher->attach( $shops , '12' , 'photos' , '1048576' , author : 'lea' ) ;
+```
+
+## When a media leaves
+
+The logo is replaced, or the shop is removed. What becomes of the former file ? `onRemove` says it :
+
+| Value | Effect |
+|---|---|
+| `keep` | It stays in the media library. This is the default |
+| `trash` | It goes to the trash |
+| `purge` | It is erased at once. For a personal data, such as a profile photo |
+
+A media only leaves when it was sent **for** this record, and when nothing else uses it. When in doubt, it stays.
+
+## The photo of a person
+
+`MediaPortraits` is a case of its own : everyone changes their own photo and sees those of the others, without any right on the catalogue of the photos.
+
+```php
+$portraits->replace( '12' , '/tmp/upload-7f3a' , 'lea' ) ;
+$portraits->clear  ( '12' , 'lea' ) ;
+```
+
+A person without a photo may have one elsewhere, at their identity provider for example : a class that follows the interface `MediaPortraitFallback` gives its address.
+
+## In the database
+
+A link is an edge, from the record to the media, with the name of the property and the position. A **unique** index on `[ _from , _to , property ]` prevents linking the same media twice.
+
+## See also
+
+- Sources : [`MediaResource`](../../src/oihana/medias/MediaResource.php), [`MediaProperty`](../../src/oihana/medias/MediaProperty.php), [`MediaAttacher`](../../src/oihana/medias/MediaAttacher.php), [`MediaReleaser`](../../src/oihana/medias/MediaReleaser.php), [`MediaPortraits`](../../src/oihana/medias/MediaPortraits.php), [`MediaDocumentsController`](../../src/oihana/medias/controllers/MediaDocumentsController.php).
+- [Catalogues](catalogues.md) · [Commands](commands.md) · [Contents](README.md)

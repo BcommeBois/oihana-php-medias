@@ -1,0 +1,109 @@
+# Commands
+
+![Language](https://img.shields.io/badge/language-English-blue)
+
+The commands do on the server what no route does : make a storage, purge the trash, check the files, carry a catalogue.
+
+**One common rule : a command that erases, moves or imports first tells what it would do. It only acts with `--yes`.**
+
+## Declaring them
+
+They are [Symfony Console](https://symfony.com/doc/current/console.html) commands. The application chooses their name and gives them their services :
+
+```php
+use oihana\medias\commands\MediasTrashPurgeCommand ;
+use oihana\medias\MediaPurger ;
+
+$purge = new MediasTrashPurgeCommand
+(
+    name      : 'command:medias:trash:purge' ,
+    container : $container ,
+    init      : [ MediasTrashPurgeCommand::PURGER => MediaPurger::class ] ,
+) ;
+```
+
+The names of this page are those of the examples of the code. `bin/console.php` is the entry point of the application.
+
+## The list
+
+| Class | Example name | What it does |
+|---|---|---|
+| `MediasCataloguesCommand` | `command:medias:catalogues` | Make, change, archive, destroy, export the catalogues. Give their rights |
+| `MediasStoragesCommand` | `command:medias:storages` | Make the storages, move the files from one to another |
+| `MediasPropertiesCommand` | `command:medias:properties` | Install, remove, export the properties |
+| `MediasCopiesCommand` | `command:medias:copies` | Make the missing copies, remove those no longer used |
+| `MediasTrashPurgeCommand` | `command:medias:trash:purge` | Erase what has run its time : trash, shares, links, received files |
+| `MediasDoctorCommand` | `command:medias:doctor` | Compare the records and the files, measure the room |
+| `MediasExportCommand` | `command:medias:export` | Write a whole catalogue in an archive |
+| `MediasImportCommand` | `command:medias:import` | Bring an archive in |
+| `MediasDepositsExamineCommand` | `command:medias:deposits:examine` | Examine the files received by a link |
+| `MediasShareEventsForgetCommand` | `command:medias:shares:events:forget` | Erase the old IP addresses of the journal |
+
+## Making a catalogue
+
+```bash
+bin/console.php command:medias:catalogues create posters --types 'image/*' --max-bytes 10485760 --max-pixels 40000000 --size thumb:160x160:cover
+```
+
+The command makes the catalogue, then its rights. `list` shows the state of each one, and `types` the file types the instance knows.
+
+## Installing an instance
+
+The action `init` makes what is missing, and never touches what exists. It may therefore run at each deployment, in this order :
+
+```bash
+bin/console.php command:medias:storages init
+```
+
+```bash
+bin/console.php command:medias:catalogues init
+```
+
+```bash
+bin/console.php command:medias:properties init
+```
+
+The values come from the options `MediasStoragesCommand::DEFAULT_STORAGE`, `MediasCataloguesCommand::DEFAULT_CATALOGUES` and `MediasPropertiesCommand::DEFAULT_PROPERTIES`.
+
+## The doctor
+
+```bash
+bin/console.php command:medias:doctor
+```
+
+It reads everything, changes nothing, and reports : a record without its file, a file damaged or that nothing claims, a link to a media that is gone, a storage nearly full, a required property left empty.
+
+| Option | Effect |
+|---|---|
+| `--verify` | Read each file again and compute its hash. As long as reading the whole disk |
+| `--prune` | List what may go : files, copies and links. With `--yes`, remove it |
+| `--only`, `--except` | Limit `--prune` to `files`, `copies` or `links` |
+
+A file nothing claims is only removed when it is more than seven days old, by default (`pruneAfterDays`).
+
+## The tasks to schedule
+
+| Command | Advised pace |
+|---|---|
+| `command:medias:trash:purge --yes` | Every day |
+| `command:medias:doctor` | Every day |
+| `command:medias:shares:events:forget --yes` | Every day, when the share links are used |
+| `command:medias:copies` | Often, when a catalogue makes its copies after the sending (`copies = upload`) |
+| `command:medias:deposits:examine` | Every few minutes, when links receive files |
+
+## Carrying a catalogue
+
+```bash
+bin/console.php command:medias:export posters posters.zip
+```
+
+```bash
+bin/console.php command:medias:import posters.zip --yes
+```
+
+The archive holds the files, their records and their folders. The trash, the closed folders and the shares are left out. An import that stopped is run again : what is already there stays, and the rest enters.
+
+## See also
+
+- Sources : [`commands/`](../../src/oihana/medias/commands/).
+- [Storages](storages.md) · [Folders and trash](folders.md) · [Contents](README.md)

@@ -1,0 +1,117 @@
+# Propriétés
+
+![Langue](https://img.shields.io/badge/langue-Français-blue)
+
+Une **propriété** relie des médias à une fiche de l'application : le logo d'un magasin, les photos d'un produit, la notice d'une machine.
+
+## Un exemple
+
+Un magasin a un logo et des photos. Il faut deux déclarations, l'une dans le code, l'autre dans les données.
+
+**Dans le code**, la ressource : quelle collection, quel modèle, quelles routes.
+
+```php
+use oihana\medias\MediaResource ;
+
+$shops = MediaResource::fromArray( 'shops' ,
+[
+    MediaResource::COLLECTION => 'shops' ,
+    MediaResource::MODEL      => 'models:shops' ,
+    MediaResource::PATH       => '/shops' ,
+    MediaResource::FIELDS     => [ 'logo' => false , 'photos' => true ] ,
+]) ;
+```
+
+`FIELDS` annonce ce que la fiche montre : `false` pour un seul média, `true` pour une liste.
+
+**Dans les données**, la propriété et ses règles. Un administrateur peut les changer sans déploiement :
+
+```php
+use oihana\medias\enums\MediaPropertyField ;
+use oihana\medias\MediaProperty ;
+
+$photos = MediaProperty::fromArray
+([
+    MediaPropertyField::RESOURCE   => 'shops' ,
+    MediaPropertyField::NAME       => 'photos' ,
+    MediaPropertyField::MAX        => 20 ,
+    MediaPropertyField::CATALOGUES => [ 'posters' ] ,
+    MediaPropertyField::MIN_WIDTH  => 800 ,
+]) ;
+
+$photos->key()    ; // 'shops.photos'
+$photos->isList() ; // true
+```
+
+## Les règles d'une propriété
+
+| Clé | Rôle |
+|---|---|
+| `max` | `1` pour un seul média, plus pour une liste ordonnée |
+| `catalogues` | Les catalogues où choisir le média |
+| `mimeTypes`, `maxBytes` | Des limites plus étroites que celles du catalogue. Jamais plus larges |
+| `minWidth`, `minHeight` | Des dimensions minimales, contre une image floue. Un SVG les passe toujours |
+| `required` | La fiche a besoin de ce média : il se remplace, il ne se retire pas |
+| `onRemove` | Ce que devient le média qui s'en va (voir plus bas) |
+| `active` | À `false`, on ne relie plus rien de nouveau |
+| `system` | L'application en a besoin : ni retirée, ni fermée |
+
+## Écrire et lire
+
+`MediaDocumentsController` écrit le média avec le reste de la fiche. Une seule requête change le nom et le logo :
+
+```http
+PATCH /shops/12
+
+{ "name" : "North shop" , "logo" : "1048576" }
+```
+
+`logo` est la clé du média, et `null` le retire. Si le média est refusé, **rien** n'est écrit, pas même le nom : la réponse donne la raison (`reason`) et le champ en cause (`property`).
+
+Pour montrer ces médias dans la fiche, le modèle ArangoDB déclare une relation par propriété :
+
+```php
+AQL::BINDS  => mediaRelationBinds() ,
+AQL::EDGES  => [ 'logo' => mediaPropertyRelation( 'shopHasMedia' , 'logo' , '/medias' ) ] ,
+AQL::FIELDS => mediaPropertyField( $fields , 'logo' , false ) ,
+```
+
+Une fiche ne montre que les médias que son lecteur a le droit de lire. Pour les autres, le champ est vide, sans erreur.
+
+`MediaAttachmentsController` donne aussi des routes à part, `/shops/12/medias`, pour ajouter une photo à une galerie, la déplacer ou la retirer. Dans le code, `MediaAttacher` fait la même chose :
+
+```php
+$attacher->attach( $shops , '12' , 'photos' , '1048576' , author : 'lea' ) ;
+```
+
+## Quand un média s'en va
+
+Le logo est remplacé, ou le magasin est supprimé. Que devient l'ancien fichier ? `onRemove` le dit :
+
+| Valeur | Effet |
+|---|---|
+| `keep` | Il reste dans la médiathèque. C'est la valeur par défaut |
+| `trash` | Il va dans la corbeille |
+| `purge` | Il est effacé tout de suite. Pour une donnée personnelle, comme une photo de profil |
+
+Un média ne part que s'il a été envoyé **pour** cette fiche, et si rien d'autre ne l'utilise. Dans le doute, il reste.
+
+## La photo d'une personne
+
+`MediaPortraits` est un cas particulier : chacun change sa propre photo et voit celle des autres, sans avoir aucun droit sur le catalogue des photos.
+
+```php
+$portraits->replace( '12' , '/tmp/upload-7f3a' , 'lea' ) ;
+$portraits->clear  ( '12' , 'lea' ) ;
+```
+
+Une personne sans photo peut en avoir une ailleurs, chez son fournisseur d'identité par exemple : une classe qui respecte l'interface `MediaPortraitFallback` en donne l'adresse.
+
+## Dans la base
+
+Un lien est une arête, de la fiche vers le média, avec le nom de la propriété et la position. Un index **unique** sur `[ _from , _to , property ]` empêche de relier deux fois le même média.
+
+## Voir aussi
+
+- Sources : [`MediaResource`](../../src/oihana/medias/MediaResource.php), [`MediaProperty`](../../src/oihana/medias/MediaProperty.php), [`MediaAttacher`](../../src/oihana/medias/MediaAttacher.php), [`MediaReleaser`](../../src/oihana/medias/MediaReleaser.php), [`MediaPortraits`](../../src/oihana/medias/MediaPortraits.php), [`MediaDocumentsController`](../../src/oihana/medias/controllers/MediaDocumentsController.php).
+- [Catalogues](catalogues.md) · [Commandes](commands.md) · [Sommaire](README.md)

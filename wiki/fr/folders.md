@@ -1,0 +1,73 @@
+# Dossiers et corbeille
+
+![Langue](https://img.shields.io/badge/langue-Français-blue)
+
+## Les dossiers
+
+Chaque catalogue a son arbre de dossiers. Un média est dans un dossier, ou à la racine de son catalogue.
+
+```http
+POST /medias/folders
+
+{ "catalogue" : "posters" , "name" : "Spring" , "isPartOf" : "100" }
+```
+
+`isPartOf` est la clé du dossier parent ; sans elle, le dossier est à la racine. La fiche d'un dossier ou d'un média donne aussi son chemin, `ancestors`, de la racine jusqu'au parent.
+
+Les règles de l'arbre :
+
+| Geste | Réponse |
+|---|---|
+| Deux dossiers du même nom dans le même parent (sans tenir compte des majuscules) | `409` |
+| Un dossier placé dans lui-même, ou dans un de ses descendants | `422` |
+| La suppression d'un dossier qui contient encore un dossier ou un média | `409` : il faut d'abord le vider |
+
+Pour lister un dossier :
+
+```http
+GET /medias?filter={"key":"isPartOf","val":"200"}
+```
+
+Cette requête demande que le modèle déclare `isPartOf` parmi ses filtres (`AQL::FILTERS`, de `oihana/php-arango`).
+
+## Les dossiers fermés
+
+Un **dossier fermé** n'est lu que par les personnes à qui il a été partagé, une par une. Ni le droit de lire le catalogue, ni un partage fait plus haut, ni le fait d'être propriétaire d'un média ne l'ouvrent.
+
+Exemple : Léa ferme le dossier « Contrats » et en prend la gestion. Paul lisait tout le catalogue ; ce dossier disparaît de sa liste, et une demande directe répond comme si rien n'existait. Léa partage ensuite le dossier avec Paul, qui peut de nouveau y entrer. Les autres restent dehors.
+
+`GET /medias/folders/200?closing=true` dit, avant de fermer, ce que la fermeture cacherait.
+
+Une personne qui a le droit `closed.admin` administre ces dossiers **sans pouvoir les lire** : elle voit leur nom et leur poids, peut y nommer quelqu'un d'autre qu'elle-même, et peut les vider dans la corbeille.
+
+## Changer de catalogue
+
+`POST /medias/42/move` déplace un média vers un autre catalogue. C'est la même fiche et le même fichier, mais les règles sont celles du catalogue d'arrivée : un type qu'il ne prend pas est refusé. Le média perd ses partages et ses liens de partage, puisqu'ils avaient été donnés sous d'autres règles.
+
+## La corbeille
+
+```text
+DELETE /medias/42         le média va dans la corbeille
+GET    /medias/trash      la corbeille, avec le jour de l'effacement
+POST   /medias/trash/42   le média en ressort
+DELETE /medias/trash/42   le média est effacé pour toujours
+```
+
+Un média dans la corbeille disparaît de toutes les autres lectures. Il y reste le nombre de jours de son catalogue (`trashDays`), puis la [commande de purge](commands.md) l'efface, et son fichier avec lui si aucune autre fiche ne le partage.
+
+## Un média utilisé ailleurs
+
+Jeter le logo d'un magasin ferait disparaître ce logo de la fiche du magasin. La médiathèque refuse donc une première fois :
+
+```json
+{ "status" : "error" , "code" : 409 , "reason" : "used" }
+```
+
+Si la personne confirme, l'application recommence avec `?force=true`. Cette confirmation ne suffit pas quand le média est obligatoire (`requiredProperty`) : il faut alors le remplacer. Voir [Propriétés](properties.md).
+
+`GET /medias/42/usages` dit où un média est utilisé.
+
+## Voir aussi
+
+- Sources : [`MediaFolders`](../../src/oihana/medias/MediaFolders.php), [`MediaClosedFolders`](../../src/oihana/medias/MediaClosedFolders.php), [`MediaMover`](../../src/oihana/medias/MediaMover.php), [`MediaPurger`](../../src/oihana/medias/MediaPurger.php), [`MediaFoldersController`](../../src/oihana/medias/controllers/MediaFoldersController.php).
+- [Partages](shares.md) · [Sécurité et droits](security.md) · [Sommaire](README.md)

@@ -1,0 +1,73 @@
+# Folders and trash
+
+![Language](https://img.shields.io/badge/language-English-blue)
+
+## The folders
+
+Each catalogue has its own tree of folders. A media is in a folder, or at the root of its catalogue.
+
+```http
+POST /medias/folders
+
+{ "catalogue" : "posters" , "name" : "Spring" , "isPartOf" : "100" }
+```
+
+`isPartOf` is the key of the parent folder ; without it, the folder is at the root. The record of a folder or of a media also gives its path, `ancestors`, from the root to the parent.
+
+The rules of the tree :
+
+| Action | Answer |
+|---|---|
+| Two folders of the same name in the same parent (whatever the case) | `409` |
+| A folder placed in itself, or in one of its descendants | `422` |
+| The removal of a folder that still holds a folder or a media | `409` : empty it first |
+
+To list a folder :
+
+```http
+GET /medias?filter={"key":"isPartOf","val":"200"}
+```
+
+This request needs the model to declare `isPartOf` among its filters (`AQL::FILTERS`, from `oihana/php-arango`).
+
+## The closed folders
+
+A **closed folder** is only read by the people it was shared with, one by one. Neither the right to read the catalogue, nor a share made higher, nor owning a media opens it.
+
+Example : Lea closes the folder “Contracts”, and now manages it. Paul could read the whole catalogue ; this folder is gone from the list, and a direct request answers as if nothing existed. Lea then shares the folder with Paul, who can enter it again. The others stay out.
+
+`GET /medias/folders/200?closing=true` tells, before closing, what closing would hide.
+
+A person who has the right `closed.admin` administers these folders **without being able to read them** : they see their name and their weight, may name someone other than themselves, and may empty them into the trash.
+
+## Moving to another catalogue
+
+`POST /medias/42/move` moves a media to another catalogue. It is the same record and the same file, but the rules are those of the catalogue it goes to : a type it does not take is refused. The media loses its shares and its share links, since they were given under other rules.
+
+## The trash
+
+```text
+DELETE /medias/42         the media goes to the trash
+GET    /medias/trash      the trash, with the day of the erasure
+POST   /medias/trash/42   the media comes out of it
+DELETE /medias/trash/42   the media is erased for good
+```
+
+A media in the trash disappears from every other reading. It stays there for the number of days of its catalogue (`trashDays`), then the [purge command](commands.md) erases it, and its file with it when no other record shares it.
+
+## A media used elsewhere
+
+Throwing away the logo of a shop would remove this logo from the record of the shop. The media library therefore refuses a first time :
+
+```json
+{ "status" : "error" , "code" : 409 , "reason" : "used" }
+```
+
+If the person confirms, the application asks again with `?force=true`. This confirmation is not enough when the media is required (`requiredProperty`) : it must then be replaced. See [Properties](properties.md).
+
+`GET /medias/42/usages` tells where a media is used.
+
+## See also
+
+- Sources : [`MediaFolders`](../../src/oihana/medias/MediaFolders.php), [`MediaClosedFolders`](../../src/oihana/medias/MediaClosedFolders.php), [`MediaMover`](../../src/oihana/medias/MediaMover.php), [`MediaPurger`](../../src/oihana/medias/MediaPurger.php), [`MediaFoldersController`](../../src/oihana/medias/controllers/MediaFoldersController.php).
+- [Shares](shares.md) · [Security and rights](security.md) · [Contents](README.md)

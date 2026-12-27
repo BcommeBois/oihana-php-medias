@@ -36,7 +36,8 @@
             "@coverage" ,
             "php tools/clover-to-markdown.php build/coverage/clover.xml build/coverage/COVERAGE.md"
         ] ,
-        "phpstan"     : "./vendor/bin/phpstan analyse --memory-limit=2G"
+        "phpstan"     : "./vendor/bin/phpstan analyse --memory-limit=2G" ,
+        "wiki:links"  : "php tools/check-wiki-links.php"
     } ,
     "autoload" : {
         "psr-4" : {
