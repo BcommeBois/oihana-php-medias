@@ -250,7 +250,10 @@ final class MediaCataloguesControllerIconTest extends TestCase
             $this->medias->records[ 0 ][ 'trashed' ] = '2030-01-02T10:00:00Z' ;
         } ;
 
-        $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $this->ask( 'post' , body : [ Schema::_KEY => 'plans' , ...self::rules() , MediaCatalogue::ICON => '1' ] )[ 0 ] ) ;
+        [ $status , $refusal ] = $this->ask( 'post' , body : [ Schema::_KEY => 'plans' , ...self::rules() , MediaCatalogue::ICON => '1' ] ) ;
+
+        $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $status ) ;
+        $this->assertSame( [ MediaRejection::UNKNOWN_MEDIA , MediaCatalogue::ICON ] , [ $refusal[ 'reason' ] ?? null , $refusal[ 'property' ] ?? null ] , 'as when it is checked' ) ;
         $this->assertArrayHasKey( 'plans' , $this->model->documents ) ;
         $this->assertSame( [] , $this->icons( 'plans' ) ) ;
     }
@@ -273,7 +276,10 @@ final class MediaCataloguesControllerIconTest extends TestCase
 
         $this->catalogues = new MediaCatalogues( $model , new MediaCatalogueRecordsModel() , new Storages( [ 'disk' => new DiskStorage( sys_get_temp_dir() ) ] ) ) ;
 
-        $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $this->patch( [ MediaCatalogue::COLOR => '#22C55E' , MediaCatalogue::ICON => '1' ] )[ 0 ] ) ;
+        [ $status , $refusal ] = $this->patch( [ MediaCatalogue::COLOR => '#22C55E' , MediaCatalogue::ICON => '1' ] ) ;
+
+        $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $status ) ;
+        $this->assertSame( [ MediaRejection::UNKNOWN_MEDIA , MediaCatalogue::ICON ] , [ $refusal[ 'reason' ] ?? null , $refusal[ 'property' ] ?? null ] , 'as when it is checked' ) ;
         $this->assertSame( '#22C55E' , $this->model->documents[ 'notes' ][ MediaCatalogue::COLOR ] ?? null ) ;
         $this->assertSame( [] , $this->icons( 'notes' ) ) ;
     }

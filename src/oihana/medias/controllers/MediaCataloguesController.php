@@ -22,7 +22,6 @@ use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
-use oihana\exceptions\http\HttpException ;
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\controllers\traits\MediaHeldTrait ;
@@ -38,6 +37,7 @@ use oihana\medias\enums\MediaFieldType ;
 use oihana\medias\enums\MediaRelation ;
 use oihana\medias\exceptions\MediaCatalogueOrderRefusedException ;
 use oihana\medias\exceptions\MediaCatalogueRefusedException ;
+use oihana\medias\exceptions\MediaRejectedException ;
 use oihana\medias\MediaCapture ;
 use oihana\medias\MediaCatalogueRights ;
 use oihana\medias\MediaCatalogues ;
@@ -935,11 +935,11 @@ class MediaCataloguesController extends DocumentsController
     {
         try
         {
-            $this->writeMediaProperties( $request , [ Arango::RELATIONS => $medias ] , (object) [ Schema::_KEY => $key ] ) ;
+            $this->linkMedias( $request , [ Arango::RELATIONS => $medias ] , (object) [ Schema::_KEY => $key ] ) ;
         }
-        catch ( HttpException $exception )
+        catch ( MediaRejectedException $rejection )
         {
-            $refusal = $this->fail( $request , $response , $exception->getCode() , $exception->getMessage() ) ;
+            $refusal = $this->rejectMedia( $request , $response , MediaCatalogue::ICON , $rejection ) ;
 
             return false ;
         }

@@ -34,3 +34,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
   apply are gone : `MediaPurger` and `mediaKeptPhotoData()` go through what they read, the `init` of
   `command:medias:catalogues` no longer checks a key twice. Nothing changes for an application.
 - 2026-12-27 — The tests need the extension `pcntl`, on top of `imagick`.
+
+### Fixed
+
+- 2026-12-27 — An icon thrown away while its catalogue is written is refused with its `reason` and its `property`, as when it is
+  refused before the write : the answer had its message alone.

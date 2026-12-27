@@ -213,14 +213,7 @@ trait MediaPropertyWriteTrait
             }
             catch ( MediaRejectedException $rejection )
             {
-                $failure = $this->fail
-                (
-                    $request ,
-                    $response ,
-                    self::mediaRejectionStatus( $rejection ) ,
-                    $rejection->getMessage() ,
-                    [ Output::REASON => $rejection->reason , MediaLinkField::PROPERTY => $property , ...$rejection->details ]
-                ) ;
+                $failure = $this->rejectMedia( $request , $response , $property , $rejection ) ;
 
                 return false ;
             }
@@ -307,6 +300,43 @@ trait MediaPropertyWriteTrait
      */
     protected function writeMediaProperties( ?Request $request , array $init , mixed $result ) :void
     {
+        try
+        {
+            $this->linkMedias( $request , $init , $result ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            throw new HttpException( $rejection->getMessage() , self::mediaRejectionStatus( $rejection ) , $rejection ) ;
+        }
+    }
+
+    /**
+     * Whether the definition of a field, or its type alone, is the one of a media.
+     */
+    private static function isMediaField( mixed $definition ) :bool
+    {
+        return ( is_array( $definition ) ? ( $definition[ Arango::TYPE ] ?? null ) : $definition ) === MediaFieldType::MEDIA ;
+    }
+
+    /**
+     * Links the media the request named to the resource just written, or takes them out ({@see writeMediaProperties()}).
+     *
+     * @param Request|null $request The request.
+     * @param array<mixed> $init    The options given to the model.
+     * @param mixed        $result  What the model returned.
+     *
+     * @return void
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws MediaRejectedException      When a media is refused now, though it was not a moment ago.
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
+     */
+    private function linkMedias( ?Request $request , array $init , mixed $result ) :void
+    {
         $id        = is_object( $result ) ? ( $result->{ Schema::_KEY } ?? null ) : null ;
         $relations = $init[ Arango::RELATIONS ] ?? null ;
         $medias    = array_filter( is_array( $relations ) ? $relations : [] , self::isMediaField( ... ) ) ;
@@ -340,10 +370,6 @@ trait MediaPropertyWriteTrait
                 $leaving = [ ...$leaving , ...$removed ] ;
             }
         }
-        catch ( MediaRejectedException $rejection )
-        {
-            throw new HttpException( $rejection->getMessage() , self::mediaRejectionStatus( $rejection ) , $rejection ) ;
-        }
         finally
         {
             if ( $leaving !== [] )
@@ -351,14 +377,6 @@ trait MediaPropertyWriteTrait
                 $this->mediaReleaser?->release( $leaving , $account ) ;
             }
         }
-    }
-
-    /**
-     * Whether the definition of a field, or its type alone, is the one of a media.
-     */
-    private static function isMediaField( mixed $definition ) :bool
-    {
-        return ( is_array( $definition ) ? ( $definition[ Arango::TYPE ] ?? null ) : $definition ) === MediaFieldType::MEDIA ;
     }
 
     /**
@@ -431,5 +449,20 @@ trait MediaPropertyWriteTrait
             MediaRejection::UNKNOWN_PROPERTY => HttpStatusCode::UNPROCESSABLE_ENTITY ,
             default                          => MediaAttachmentsController::REJECTION_STATUS[ $rejection->reason ] ?? HttpStatusCode::UNPROCESSABLE_ENTITY ,
         } ;
+    }
+
+    /**
+     * Answers a media a property refuses : the reason, the property, and what details the refusal.
+     */
+    private function rejectMedia( ?Request $request , ?Response $response , string $property , MediaRejectedException $rejection ) :mixed
+    {
+        return $this->fail
+        (
+            $request ,
+            $response ,
+            self::mediaRejectionStatus( $rejection ) ,
+            $rejection->getMessage() ,
+            [ Output::REASON => $rejection->reason , MediaLinkField::PROPERTY => $property , ...$rejection->details ]
+        ) ;
     }
 }
