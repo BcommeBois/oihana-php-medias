@@ -6,6 +6,7 @@ use oihana\enums\Char ;
 use oihana\medias\Catalogues ;
 use oihana\medias\enums\MediaNature ;
 use oihana\medias\enums\MediaProp ;
+use oihana\medias\enums\MediaQuery ;
 use oihana\medias\MediaPicture ;
 
 use org\schema\constants\Schema ;
@@ -29,6 +30,10 @@ use function oihana\core\objects\setObjectValue ;
  * `<publicUrl>/<key>?size=…&v=…`, its subtitles at `<publicUrl>/<key>?subtitle=…&v=…`, and so is its file, `contentUrl`,
  * when no copy stands for it (a document, a drawing, a video). The original of an image that has copies keeps its address
  * with a token : the public route serves its copies only.
+ *
+ * An image no copy stands for — a drawing, or an image of a catalogue without copies ({@see mediaIsShownByItself()}) — gets
+ * the version of its file in its `contentUrl`, `?v=…` ({@see mediaFileVersion()}), when its hash is read : a reader may then
+ * keep it for good. An address that already has a query is left as it is.
  *
  * A record is an object, or an array with keys — as a relation of a model gives its media ; a list is an array without
  * keys. The result is taken by reference, so that a record given as an array gets its copies too.
@@ -114,6 +119,16 @@ function mediaThumbnails( Catalogues $catalogues , mixed &$result , ?string $pub
     if ( $public !== null && !( $copies && $image ) )
     {
         $fields[ Schema::CONTENT_URL ] = $public ;
+    }
+
+    $file = $fields[ Schema::CONTENT_URL ] ?? $contentUrl ;
+
+    if ( $nature === MediaNature::HOSTED
+      && is_string( $file ) && !str_contains( $file , Char::QUESTION_MARK )
+      && is_string( $sha256 ) && $sha256 !== Char::EMPTY
+      && is_string( $mimeType ) && mediaIsShownByItself( $rules , $mimeType ) )
+    {
+        $fields[ Schema::CONTENT_URL ] = $file . Char::QUESTION_MARK . http_build_query( [ MediaQuery::VERSION => mediaFileVersion( $sha256 ) ] ) ;
     }
 
     if ( $rules !== null && $copies && is_string( $contentUrl ) && $picture?->width > 0 && $picture->height > 0 )

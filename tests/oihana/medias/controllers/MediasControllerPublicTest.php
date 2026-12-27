@@ -36,7 +36,7 @@ use Psr\Http\Message\ResponseInterface as Response ;
 
 use tests\oihana\medias\MediaCopiesModel ;
 
-use function oihana\medias\helpers\mediaSubtitleVersion ;
+use function oihana\medias\helpers\mediaFileVersion ;
 
 /**
  * Tests of the reading without a token in {@see MediasController} : the publication (`PATCH … published`), the public
@@ -452,7 +452,7 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
     public function testTheSubtitlesOfAPublishedVideoAreReadWithoutAToken() :void
     {
         $key      = $this->film( 'films' , true ) ;
-        $response = $this->file( $key , 'subtitle=fr&v=' . mediaSubtitleVersion( hash( 'sha256' , self::SUBTITLES ) ) ) ;
+        $response = $this->file( $key , 'subtitle=fr&v=' . mediaFileVersion( hash( 'sha256' , self::SUBTITLES ) ) ) ;
 
         $this->assertSame( [ HttpStatusCode::OK , self::SUBTITLES ] , [ $response->getStatusCode() , (string) $response->getBody() ] ) ;
         $this->assertSame( FileMimeType::VTT , $response->getHeaderLine( HttpHeader::CONTENT_TYPE ) ) ;
@@ -715,6 +715,22 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
 
         $this->assertSame( 200 , $this->patch( $key , [ 'published' => true ] , self::DRAWER )->getStatusCode() ) ;
         $this->assertIsString( $this->stored( $key )[ Schema::DATE_PUBLISHED ] ) ;
+    }
+
+    /**
+     * The address of a published drawing carries its version, and this route leaves it aside : what is withdrawn must stop
+     * being seen.
+     */
+    public function testTheVersionOfADrawingNeverKeepsItForGoodWithoutAToken() :void
+    {
+        $content  = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h4"/></svg>' ;
+        $key      = $this->drawing( $content , '2026-01-02T10:00:00Z' ) ;
+        $response = $this->file( $key , 'v=' . mediaFileVersion( hash( 'sha256' , $content ) ) ) ;
+
+        $this->assertSame( 200 , $response->getStatusCode() ) ;
+        $this->assertSame( $this->file( $key )->getHeaderLine( 'Cache-Control' ) , $response->getHeaderLine( 'Cache-Control' ) ) ;
+        $this->assertStringStartsWith( 'public, max-age=' , $response->getHeaderLine( 'Cache-Control' ) ) ;
+        $this->assertStringNotContainsString( 'immutable' , $response->getHeaderLine( 'Cache-Control' ) ) ;
     }
 
     /**

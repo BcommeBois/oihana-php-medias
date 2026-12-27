@@ -40,6 +40,7 @@ use function oihana\core\container\resolveDependency ;
 use function oihana\medias\helpers\mediaClientIp ;
 use function oihana\medias\helpers\mediaContentDisposition ;
 use function oihana\medias\helpers\mediaHasPixels ;
+use function oihana\medias\helpers\mediaIsShownByItself ;
 use function oihana\medias\helpers\mediaReadSize ;
 use function oihana\medias\helpers\mediaResponseBytes ;
 
@@ -100,6 +101,11 @@ trait MediaContentTrait
      * copies — asks in addition for `FIELDS:` {@see MediaCapability::CONTENT_ORIGINAL} : without it, `403`. Any other
      * media keeps its original open : it has nothing else to be read in. The picture kept with a PDF or a video
      * ({@see mediaPicture()}) only shows it.
+     *
+     * An image no copy stands for — a drawing, or an image of a catalogue without copies ({@see mediaIsShownByItself()}) —
+     * is kept for good by the reader when its address carries its version, `?v=…`, as `contentUrl` gives it
+     * ({@see fileCacheControl()}). A document, a video, a sound and the original of an image that has copies are checked
+     * again on every reading.
      *
      * With `?size=<name>`, a copy is returned instead ({@see MediaCopier::copy()}) — in the first format of the
      * catalogue the reader accepts (`Accept`), made when it is missing —, its key as `ETag`, with `Vary: Accept`. A size
@@ -175,12 +181,18 @@ trait MediaContentTrait
             return $this->journalRead( $request , $rules , $media , $size , $this->copy( $request , $response , $rules , $media , $size ) ) ;
         }
 
-        if ( $rules?->hasCopies() === true && mediaHasPixels( self::text( $media , Schema::ENCODING_FORMAT ) ) && !$this->granted( $request , MediaCapability::CONTENT_ORIGINAL , CapabilityAction::FIELDS ) )
+        $mimeType = self::text( $media , Schema::ENCODING_FORMAT ) ;
+
+        if ( $rules?->hasCopies() === true && mediaHasPixels( $mimeType ) && !$this->granted( $request , MediaCapability::CONTENT_ORIGINAL , CapabilityAction::FIELDS ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , options : [ Output::REASON => MediaRefusal::ORIGINAL ] ) ;
         }
 
-        return $this->journalRead( $request , $rules , $media , null , $this->original( $request , $response , $storages , $media , self::CACHE_CONTROL_READ ) ) ;
+        $cacheControl = mediaIsShownByItself( $rules , $mimeType )
+                      ? self::fileCacheControl( $request , self::text( $media , Schema::SHA256 ) )
+                      : self::CACHE_CONTROL_READ ;
+
+        return $this->journalRead( $request , $rules , $media , null , $this->original( $request , $response , $storages , $media , $cacheControl ) ) ;
     }
 
     /**

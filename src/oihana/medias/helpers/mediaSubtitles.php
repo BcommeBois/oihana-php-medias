@@ -14,7 +14,7 @@ use org\schema\creativeWork\MediaObject ;
  * Returns the subtitles of a video, as its `subtitles` field : one entry for each language, in the order of their codes, so
  * that a list does not move when one of them is replaced.
  *
- * Each holds what a player needs, its address with its version ({@see mediaSubtitleVersion()}) : a reader keeps such an
+ * Each holds what a player needs, its address with its version ({@see mediaFileVersion()}) : a reader keeps such an
  * address for good.
  *
  * ```php
@@ -53,7 +53,7 @@ function mediaSubtitles( object $media , string $contentUrl ) :array
             Schema::CONTENT_URL     => $contentUrl . Char::QUESTION_MARK . http_build_query
             ([
                 MediaQuery::SUBTITLE => $companion->inLanguage ,
-                MediaQuery::VERSION  => mediaSubtitleVersion( $companion->sha256 ) ,
+                MediaQuery::VERSION  => mediaFileVersion( $companion->sha256 ) ,
             ]) ,
             Schema::ENCODING_FORMAT => $companion->encodingFormat ,
             Schema::IN_LANGUAGE     => $companion->inLanguage ,

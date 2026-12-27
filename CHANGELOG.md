@@ -37,6 +37,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Changed
 
+- 2026-12-27 — A browser keeps an image that has no copies, as it keeps a copy : a drawing (SVG), or an image of a catalogue
+  without sizes. Its `contentUrl` carries its version (`?v=…`), and `GET /medias/{id}/content` with the right one answers
+  `private, max-age=31536000, immutable`. Until then a page of icons asked for each of them again at every visit. A wrong or
+  missing version still gives the file, with `no-cache` ; a document, a video, a sound and the original of an image that has
+  copies do not change, nor does the address without a token of a published media. An application that adds something to a
+  `contentUrl` must know that it may already have a query. The function `mediaIsShownByItself()` tells these images ;
+  `mediaSubtitleVersion()` becomes `mediaFileVersion()`, the version of any file sent as it is.
 - 2026-12-27 — `MediaTypes` asks ImageMagick for its formats when it has to tell whether an image can be read, no longer when it
   is created : the first question of a PHP process loads every module of ImageMagick, and most requests do not need the answer.
   The types taken and refused do not change.

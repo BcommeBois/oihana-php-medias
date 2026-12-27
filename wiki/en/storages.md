@@ -52,6 +52,19 @@ GET /medias/42/content?size=thumb
 
 A media that is not an image may have copies too : an image sent with a PDF or a video (`thumbnail`) serves as its cover, and receives the same sizes.
 
+## What the browser keeps
+
+The record of a media gives addresses that carry a version, `v` : those of the copies, of the subtitles, and the `contentUrl` of an image without copies (an SVG, or an image of a catalogue without sizes).
+
+```http
+GET /medias/43/content?v=3f9a1c2e5b7d4a60
+Cache-Control: private, max-age=31536000, immutable
+```
+
+With the right version, the browser keeps the file for a year and does not ask for it again. Another file has another address. When the version is wrong or missing, the file is sent all the same, with `private, no-cache` : the browser checks every time. So it is for a document, a video, a sound and the original of an image that has copies.
+
+The address without a token of a published media does not follow this rule : the version is left aside there, so that a media withdrawn stops being seen.
+
 ## Keeping the storages in the database
 
 `MediaStorages` writes the storages as documents, and `Storages::fromDocuments()` reads them. The [command of the storages](commands.md) makes them, moves the files from one to another, and first checks that everything will fit :

@@ -43,7 +43,7 @@ class MediaQuery
     /**
      * The version of a copy, on the file of a media : `GET /medias/{id}/content?size=thumb&v=3f9a1c2e5b7d4a60` — what
      * makes the copy, so that its address changes with it ({@see \oihana\medias\helpers\mediaCopyVersion()}) ; or that
-     * of subtitles ({@see \oihana\medias\helpers\mediaSubtitleVersion()}).
+     * of a file sent as it is, subtitles or an image without copies ({@see \oihana\medias\helpers\mediaFileVersion()}).
      */
     public const string VERSION = 'v' ;
 }

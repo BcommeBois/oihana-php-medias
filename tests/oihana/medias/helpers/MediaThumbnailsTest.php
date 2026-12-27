@@ -16,6 +16,7 @@ use oihana\medias\MediaSize ;
 use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversFunction ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
 use xyz\oihana\schema\medias\ImageObject ;
@@ -349,6 +350,72 @@ final class MediaThumbnailsTest extends TestCase
 
         $this->assertSame( self::PUBLIC_URL . '/7' , $media[ 'contentUrl' ] ) ;
         $this->assertArrayNotHasKey( 'thumbnail' , $media ) ;
+    }
+
+    /**
+     * @return array<string, array{ string , string , string , ?string }>
+     */
+    public static function files() :array
+    {
+        $file = 'https://api.example.org/medias/42/content' ;
+        $kept = $file . '?v=a1a1a1a1a1a1a1a1' ;
+
+        return
+        [
+            'an image of a catalogue without copies'      => [ 'posters' , 'image/jpeg'      , 'hosted'   , $kept ] ,
+            'a drawing of a catalogue that makes copies'  => [ 'photos'  , 'image/svg+xml'   , 'hosted'   , $kept ] ,
+            'an image that has copies'                    => [ 'photos'  , 'image/jpeg'      , 'hosted'   , $file ] ,
+            'a document of a catalogue that makes copies' => [ 'files'   , 'application/pdf' , 'hosted'   , $file ] ,
+            'a video'                                     => [ 'posters' , 'video/mp4'       , 'hosted'   , $file ] ,
+            'an image the library does not keep'          => [ 'posters' , 'image/jpeg'      , 'remote'   , $file ] ,
+            'an image of another site'                    => [ 'posters' , 'image/jpeg'      , 'embedded' , null  ] ,
+        ] ;
+    }
+
+    /**
+     * An image no copy stands for has its version in its address, and nothing else has.
+     */
+    #[DataProvider( 'files' )]
+    public function testAnImageWithoutCopiesHasItsVersionInItsAddress( string $catalogue , string $mimeType , string $nature , ?string $expected ) :void
+    {
+        $media = self::image( $catalogue , $nature , $mimeType ) ;
+
+        $media->sha256 = str_repeat( 'a1' , 32 ) ;
+
+        mediaThumbnails( self::catalogues() , $media ) ;
+
+        $this->assertSame( $expected , $media->contentUrl ?? null ) ;
+
+        mediaThumbnails( self::catalogues() , $media ) ;
+
+        $this->assertSame( $expected , $media->contentUrl ?? null , 'shown twice, the version is there once' ) ;
+    }
+
+    public function testAPublishedDrawingHasItsVersionInItsPublicAddress() :void
+    {
+        $drawing = self::image( 'gallery' , mimeType : 'image/svg+xml' ) ;
+
+        $drawing->_key          = '42' ;
+        $drawing->sha256        = str_repeat( 'a1' , 32 ) ;
+        $drawing->datePublished = '2026-01-02T10:00:00+00:00' ;
+
+        mediaThumbnails( self::catalogues() , $drawing , self::PUBLIC_URL ) ;
+
+        $this->assertSame( self::PUBLIC_URL . '/42?v=a1a1a1a1a1a1a1a1' , $drawing->contentUrl ) ;
+    }
+
+    public function testAnImageWhoseHashIsNotReadHasNoVersion() :void
+    {
+        $unread = self::image( 'posters' ) ;
+        $empty  = self::image( 'posters' ) ;
+
+        $empty->sha256 = '' ;
+
+        mediaThumbnails( self::catalogues() , $unread ) ;
+        mediaThumbnails( self::catalogues() , $empty  ) ;
+
+        $this->assertSame( 'https://api.example.org/medias/42/content' , $unread->contentUrl ) ;
+        $this->assertSame( 'https://api.example.org/medias/42/content' , $empty->contentUrl  ) ;
     }
 
     public function testAMediaThatIsNotPublicKeepsItsAddressesWithAToken() :void

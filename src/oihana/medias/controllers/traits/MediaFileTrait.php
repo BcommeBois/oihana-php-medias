@@ -37,8 +37,8 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 use function oihana\medias\helpers\mediaContentDisposition ;
 use function oihana\medias\helpers\mediaCopyName ;
 use function oihana\medias\helpers\mediaCopyVersion ;
+use function oihana\medias\helpers\mediaFileVersion ;
 use function oihana\medias\helpers\mediaPicture ;
-use function oihana\medias\helpers\mediaSubtitleVersion ;
 use function oihana\middleware\helpers\cache\buildCacheControl ;
 use function oihana\middleware\helpers\cache\isNotModified ;
 use function oihana\middleware\helpers\cache\respondNotModified ;
@@ -77,8 +77,8 @@ trait MediaFileTrait
     ] ;
 
     /**
-     * How long a reader keeps a copy whose address carries its version, in seconds : a year — the copy never changes
-     * under its version.
+     * How long a reader keeps a file whose address carries its version — a copy, subtitles, an image without copies —, in
+     * seconds : a year. The file never changes under its version.
      */
     public const int COPY_MAX_AGE = 31536000 ;
 
@@ -261,6 +261,21 @@ trait MediaFileTrait
     }
 
     /**
+     * The `Cache-Control` of a file sent as it is : kept for good by the reader — privately — when its address carries its
+     * version ({@see MediaQuery::VERSION}, {@see mediaFileVersion()}), checked again by the reader on every reading otherwise.
+     *
+     * A wrong or missing version never refuses the file, as for a copy ({@see copyCacheControl()}).
+     */
+    protected static function fileCacheControl( ?Request $request , string $sha256 ) :string
+    {
+        $version = $request?->getQueryParams()[ MediaQuery::VERSION ] ?? null ;
+
+        return is_string( $version ) && hash_equals( mediaFileVersion( $sha256 ) , $version )
+             ? self::keptForGood()
+             : self::CACHE_CONTROL_READ ;
+    }
+
+    /**
      * The `Cache-Control` of a file whose address carries its version : its reader keeps it for good, privately.
      *
      * @return string
@@ -401,7 +416,7 @@ trait MediaFileTrait
      * Returns the subtitles of a video in a language : the part of {@see content()} and {@see file()} that reads
      * `?subtitle=`. A language the video does not have, and what is not a language, answer `404`.
      *
-     * The address the record gives carries the version of the file ({@see mediaSubtitleVersion()}) : the reader keeps it for
+     * The address the record gives carries the version of the file ({@see mediaFileVersion()}) : the reader keeps it for
      * good. Without it, or with another one, the file is still sent, and checked again on every reading.
      *
      * @param Request|null $request      The request.
@@ -440,9 +455,7 @@ trait MediaFileTrait
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
 
-        $version = $request?->getQueryParams()[ MediaQuery::VERSION ] ?? null ;
-        $current = is_string( $version ) && hash_equals( mediaSubtitleVersion( $companion->sha256 ) , $version ) ;
-        $video   = mediaCopyName( self::text( $media , Schema::NAME ) , self::text( $media , Schema::ENCODING_FORMAT ) ) ;
+        $video = mediaCopyName( self::text( $media , Schema::NAME ) , self::text( $media , Schema::ENCODING_FORMAT ) ) ;
 
         return $this->stored
         (
@@ -453,7 +466,7 @@ trait MediaFileTrait
             $companion->sha256 ,
             $companion->encodingFormat ,
             ( $video === Char::EMPTY ? self::text( $media , Schema::_KEY ) : $video ) . Char::DOT . $code ,
-            $cacheControl ?? ( $current ? self::keptForGood() : self::CACHE_CONTROL_READ )
+            $cacheControl ?? self::fileCacheControl( $request , $companion->sha256 )
         ) ;
     }
 

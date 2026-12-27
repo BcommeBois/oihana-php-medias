@@ -52,6 +52,19 @@ GET /medias/42/content?size=thumb
 
 Un média qui n'est pas une image peut avoir les siennes : une image envoyée avec un PDF ou une vidéo (`thumbnail`) lui sert de couverture, et reçoit les mêmes tailles.
 
+## Ce que le navigateur garde
+
+La fiche d'un média donne des adresses qui contiennent une version, `v` : celles des copies, des sous-titres, et le `contentUrl` d'une image sans copies (un SVG, ou une image d'un catalogue sans tailles).
+
+```http
+GET /medias/43/content?v=3f9a1c2e5b7d4a60
+Cache-Control: private, max-age=31536000, immutable
+```
+
+Avec la bonne version, le navigateur garde le fichier un an et ne le redemande pas. Un autre fichier a une autre adresse. Si la version est fausse ou absente, le fichier est envoyé quand même, avec `private, no-cache` : le navigateur vérifie à chaque fois. C'est aussi le cas d'un document, d'une vidéo, d'un son et de l'original d'une image qui a des copies.
+
+L'adresse sans jeton d'un média publié ne suit pas cette règle : la version y est ignorée, pour qu'un média dépublié cesse d'être visible.
+
 ## Tenir les stockages dans la base
 
 `MediaStorages` écrit les stockages comme des documents, et `Storages::fromDocuments()` les lit. La [commande des stockages](commands.md) les crée, déplace les fichiers de l'un vers l'autre, et vérifie d'abord que tout tiendra :

@@ -32,6 +32,7 @@ use tests\oihana\medias\MediaCopiesModel ;
 use tests\oihana\medias\RoomStorage ;
 
 use function oihana\medias\helpers\mediaCopyVersion ;
+use function oihana\medias\helpers\mediaFileVersion ;
 
 /**
  * Tests of the copies in {@see MediasController} : `?size=` on the content, the original kept behind its capability,
@@ -207,6 +208,48 @@ final class MediasControllerCopiesTest extends MediasControllerTestCase
         foreach ( $cases as $case => $query )
         {
             $response = $this->content( [ 'catalogue.photos' ] , $key , $query ) ;
+
+            $this->assertSame( 200 , $response->getStatusCode() , $case ) ;
+            $this->assertSame( 'private, no-cache' , $response->getHeaderLine( 'Cache-Control' ) , $case ) ;
+        }
+    }
+
+    /**
+     * An image of a catalogue without copies has nothing else to be shown by : its file is kept as a copy is.
+     */
+    public function testAnImageWithoutCopiesWhoseAddressCarriesItsVersionIsKeptForGood() :void
+    {
+        $sha256  = (string) hash_file( 'sha256' , $file = $this->png() ) ;
+        $key     = $this->record( 'posters' , $file ) ;
+        $version = mediaFileVersion( $sha256 ) ;
+
+        $kept  = $this->content( [ 'catalogue.posters' ] , $key , [ 'v' => $version ] ) ;
+        $again = $this->content( [ 'catalogue.posters' ] , $key , [ 'v' => $version ] , [ 'If-None-Match' => $kept->getHeaderLine( 'ETag' ) ] ) ;
+
+        $this->assertSame( [ 200 , 304 ] , [ $kept->getStatusCode() , $again->getStatusCode() ] ) ;
+        $this->assertSame( 'private, max-age=31536000, immutable' , $kept->getHeaderLine( 'Cache-Control' ) ) ;
+        $this->assertSame( 'private, max-age=31536000, immutable' , $again->getHeaderLine( 'Cache-Control' ) ) ;
+
+        foreach ( [ 'no version' => [] , 'a wrong one' => [ 'v' => '0000000000000000' ] , 'an empty one' => [ 'v' => '' ] , 'several' => [ 'v' => [ $version ] ] ] as $case => $query )
+        {
+            $response = $this->content( [ 'catalogue.posters' ] , $key , $query ) ;
+
+            $this->assertSame( 200 , $response->getStatusCode() , $case ) ;
+            $this->assertSame( 'private, no-cache' , $response->getHeaderLine( 'Cache-Control' ) , $case ) ;
+        }
+    }
+
+    /**
+     * The original of an image that has copies is reserved, and a document is not an image : neither is kept for good.
+     */
+    public function testTheVersionOfAnyOtherFileIsLeftAside() :void
+    {
+        $granted = [ 'catalogue.photos' , self::CONTENT_ORIGINAL ] ;
+
+        foreach ( [ 'an original' => $this->png() , 'a document' => $this->pdf() ] as $case => $file )
+        {
+            $version  = mediaFileVersion( (string) hash_file( 'sha256' , $file ) ) ;
+            $response = $this->content( $granted , $this->record( 'photos' , $file ) , [ 'v' => $version ] ) ;
 
             $this->assertSame( 200 , $response->getStatusCode() , $case ) ;
             $this->assertSame( 'private, no-cache' , $response->getHeaderLine( 'Cache-Control' ) , $case ) ;
