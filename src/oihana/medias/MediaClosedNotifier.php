@@ -19,6 +19,7 @@ use org\schema\constants\Schema ;
 use Psr\Log\LoggerInterface ;
 
 use function oihana\masking\maskEmailsIn ;
+use function oihana\medias\helpers\mediaPersonName ;
 
 /**
  * Tells those who manage a closed folder, by mail, what was done to it :
@@ -314,8 +315,7 @@ final readonly class MediaClosedNotifier
      */
     private function calledOf( string $key ) :string
     {
-        $user = $this->shares->user( $key ) ;
-        $name = trim( self::text( $user , Schema::GIVEN_NAME ) . Char::SPACE . self::text( $user , Schema::FAMILY_NAME ) ) ;
+        $name = mediaPersonName( $this->shares->user( $key ) ) ;
 
         return $name === Char::EMPTY ? $key : $name ;
     }

@@ -10,6 +10,8 @@ use oihana\medias\interfaces\MediaDeferrer ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\medias\helpers\mediaPersonName ;
+
 /**
  * What the mails of the media library write for their reader — a day, the name of an account —, and when they leave.
  *
@@ -82,7 +84,7 @@ trait MediaMailTrait
     private static function nameOf( mixed $account ) :string
     {
         $account = is_object( $account ) ? (array) $account : self::map( $account ) ;
-        $name    = trim( self::string( $account[ Schema::GIVEN_NAME ] ?? null ) . Char::SPACE . self::string( $account[ Schema::FAMILY_NAME ] ?? null ) ) ;
+        $name    = mediaPersonName( $account ) ;
 
         return $name !== Char::EMPTY ? $name : self::string( $account[ Schema::NAME ] ?? null ) ;
     }

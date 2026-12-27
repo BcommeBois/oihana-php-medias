@@ -13,6 +13,8 @@ use oihana\medias\MediaRecorder ;
 use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
 
+use org\schema\constants\Schema ;
+
 use PHPUnit\Framework\Attributes\CoversClass ;
 
 /**
@@ -36,6 +38,38 @@ final class MediaPortraitsTest extends PortraitTestCase
         $this->assertSame( [ '0:medias/1' ] , $this->links->order( 'users/12' , 'image' ) ) ;
         $this->assertSame( [ true ] , array_column( $this->links->edges , 'own' ) , 'sent for this person' ) ;
         $this->assertSame( '1' , $this->portraits->find( '12' )->_key ?? null ) ;
+    }
+
+    public function testAPhotoHasTheNameOfItsPerson() :void
+    {
+        $persons = new MediaShareEndsModel
+        ([
+            '12' => [ Schema::GIVEN_NAME => 'Léa'   , Schema::FAMILY_NAME => 'Dubois' ] ,
+            '13' => [ Schema::GIVEN_NAME => 'Marie' , Schema::FAMILY_NAME => null     ] ,
+            '14' => [ Schema::EMAIL => 'paul@example.org' ] ,
+        ]) ;
+
+        $portraits = new MediaPortraits( $this->attacher , $this->recorder() , $this->releaser() , $this->purger() , $this->records , $this->catalogues , $this->users , self::USERS , persons : $persons ) ;
+
+        foreach ( [ '12' , '13' , '14' , '15' ] as $person )
+        {
+            $portraits->replace( $person , $this->photo() , '12' ) ;
+        }
+
+        $this->assertSame( [ '12' => 'Léa Dubois' , '13' => 'Marie' , '14' => null , '15' => null ] , array_column( $this->records->records , Schema::NAME , Schema::OWNER ) , 'the one of the photo, whoever sends it' ) ;
+
+        $persons->documents[ '12' ][ Schema::FAMILY_NAME ] = 'Martin' ;
+
+        $portraits->replace( '12' , $this->photo( 'red' ) ) ;
+
+        $this->assertSame( 'Léa Martin' , $portraits->find( '12' )->name ?? null , 'as they are named when it is sent' ) ;
+    }
+
+    public function testWithoutTheModelOfThePersonsAPhotoHasNoName() :void
+    {
+        $this->portraits->replace( '12' , $this->photo() ) ;
+
+        $this->assertNull( $this->records->records[ 0 ][ Schema::NAME ] ?? null ) ;
     }
 
     public function testTheServiceThatSendsAPhotoIsKept() :void

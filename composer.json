@@ -79,6 +79,7 @@
             "src/oihana/medias/helpers/mediaLargestSize.php" ,
             "src/oihana/medias/helpers/mediaManageCapability.php" ,
             "src/oihana/medias/helpers/mediaMimeType.php" ,
+            "src/oihana/medias/helpers/mediaPersonName.php" ,
             "src/oihana/medias/helpers/mediaPhotoFields.php" ,
             "src/oihana/medias/helpers/mediaPicture.php" ,
             "src/oihana/medias/helpers/mediaPropertyField.php" ,

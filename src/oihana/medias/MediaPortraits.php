@@ -17,6 +17,7 @@ use oihana\medias\enums\MediaNature ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaProvenance ;
 use oihana\medias\exceptions\MediaRejectedException ;
+use oihana\models\interfaces\GetModel ;
 use oihana\models\interfaces\ListModel ;
 
 use org\schema\constants\Schema ;
@@ -24,6 +25,7 @@ use org\schema\constants\Schema ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\in ;
 use function oihana\core\strings\key ;
+use function oihana\medias\helpers\mediaPersonName ;
 use function oihana\medias\helpers\mediaThumbnail ;
 use function oihana\medias\helpers\mediaTrashCondition ;
 
@@ -54,6 +56,8 @@ use function oihana\medias\helpers\mediaTrashCondition ;
  * `[ 'contentUrl' => '…' ]` alone, without a key nor copies, so that a reader tells it from a photo of the media library, and
  * {@see find()} never gives it.
  *
+ * In the catalogue, a photo has the name its person had when it was sent, the given one then the family one.
+ *
  * The persons are read apart, once they are : their model holds nothing of the photo, so what reads a person to check his
  * rights reads no media.
  *
@@ -75,6 +79,7 @@ final readonly class MediaPortraits
      * @param string                     $url        The absolute address of the persons, without its trailing slash.
      * @param string                     $property   The property that holds the photo : one media.
      * @param MediaPortraitFallback|null $fallback   Where the photo of a person without one here is found ; null for nowhere.
+     * @param GetModel|null              $persons    The model of the persons, that names their photo ; null : a photo has no name.
      */
     public function __construct
     (
@@ -87,7 +92,8 @@ final readonly class MediaPortraits
         private MediaResource          $resource ,
         private string                 $url ,
         private string                 $property = Schema::IMAGE ,
-        private ?MediaPortraitFallback $fallback = null
+        private ?MediaPortraitFallback $fallback = null ,
+        private ?GetModel              $persons  = null
     )
     {
     }
@@ -111,6 +117,16 @@ final readonly class MediaPortraits
         MediaProp::CATALOGUE    => Filter::DEFAULT ,
         MediaProp::NATURE       => Filter::DEFAULT ,
         MediaProp::STORAGE      => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * The fields of a person read to name a photo.
+     */
+    public const array PERSON_FIELDS =
+    [
+        Schema::_KEY        => Filter::DEFAULT ,
+        Schema::FAMILY_NAME => Filter::DEFAULT ,
+        Schema::GIVEN_NAME  => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -193,6 +209,7 @@ final readonly class MediaPortraits
             provenance : MediaProvenance::UPLOADED ,
             fields     :
             [
+                Schema::NAME         => $this->nameOf( $person ) ,
                 Schema::OWNER        => $person ,
                 Schema::AUTHOR       => $account ,
                 MediaProp::SERVICE   => $service ,
@@ -343,6 +360,21 @@ final readonly class MediaPortraits
         $key = is_object( $person ) ? ( $person->{ Schema::_KEY } ?? null ) : ( is_array( $person ) ? ( $person[ Schema::_KEY ] ?? null ) : null ) ;
 
         return is_string( $key ) && $key !== Char::EMPTY ? $key : null ;
+    }
+
+    /**
+     * Returns the name of a person ; null without one, or without the model of the persons.
+     */
+    private function nameOf( string $person ) :?string
+    {
+        $name = mediaPersonName( $this->persons?->get
+        ([
+            Arango::KEY          => Schema::_KEY ,
+            Arango::VALUE        => $person ,
+            Arango::QUERY_FIELDS => self::PERSON_FIELDS ,
+        ]) ) ;
+
+        return $name === Char::EMPTY ? null : $name ;
     }
 
     /**

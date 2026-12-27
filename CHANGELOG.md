@@ -22,6 +22,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
   Coming from `oihana/php-api`, a class keeps its name : `oihana\api\medias\…` becomes `oihana\medias\…`, and
   `oihana\api\commands\medias\…` becomes `oihana\medias\commands\…`.
+- 2026-12-27 — The photo of a person has their name in its catalogue, the given one then the family one, instead of none :
+  `MediaPortraits` takes the model of the persons (`persons`, optional). The name is the one of the person when the photo is
+  sent. Without the model, or for a person without a name, a photo has no name, as before. The function `mediaPersonName()`
+  names a person.
 
 ### Changed
 
