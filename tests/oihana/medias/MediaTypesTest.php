@@ -2,6 +2,9 @@
 
 namespace tests\oihana\medias ;
 
+use Imagick ;
+use ReflectionProperty ;
+
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
@@ -263,5 +266,33 @@ final class MediaTypesTest extends TestCase
 
         $this->assertTrue( $heic->readable( 'image/heic' ) ) ;
         $this->assertTrue( $heic->readable( 'image/heif' ) , 'read by the HEIC format of ImageMagick' ) ;
+    }
+
+    /**
+     * The first question of a process loads every module of ImageMagick : only an image made of pixels is worth it.
+     */
+    public function testImageMagickIsAskedOnlyWhenAnImageNeedsIt() :void
+    {
+        $formats = new ReflectionProperty( MediaTypes::class , 'formats' ) ;
+        $types   = new MediaTypes() ;
+
+        $this->assertTrue( $types->admits( 'image/jpeg' ) ) ;
+        $this->assertTrue( $types->readable( 'application/pdf' ) ) ;
+        $this->assertTrue( $types->readable( 'image/svg+xml' ) ) ;
+        $this->assertFalse( $types->readable( 'text/html' ) ) ;
+        $this->assertNull( $formats->getValue( $types ) , 'nothing asked so far' ) ;
+
+        $this->assertTrue( $types->readable( 'image/png' ) ) ;
+        $this->assertTrue( $types->readable( 'image/png' ) , 'the answer is kept' ) ;
+        $this->assertSame( Imagick::queryFormats() , $formats->getValue( $types ) ) ;
+    }
+
+    /**
+     * An empty list is an answer : ImageMagick is not asked in its place.
+     */
+    public function testTheFormatsGivenAreNotAskedAgain() :void
+    {
+        $this->assertFalse( new MediaTypes( formats : [] )->readable( 'image/png' ) ) ;
+        $this->assertFalse( MediaTypes::fromConfig( [] , [] )->readable( 'image/png' ) ) ;
     }
 }

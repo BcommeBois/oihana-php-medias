@@ -39,7 +39,7 @@ use function oihana\medias\helpers\mediaHasPixels ;
  * @author  Marc Alcaraz
  * @package oihana\medias
  */
-final readonly class MediaTypes
+final class MediaTypes
 {
     /**
      * Creates the list of an instance.
@@ -48,7 +48,8 @@ final readonly class MediaTypes
      *                                      for every type.
      * @param mixed             $extraTypes The types it adds (`[[medias.extraTypes]]`) : a list of tables `mimeType`,
      *                                      `family`, `extensions`.
-     * @param list<string>|null $formats    The formats the ImageMagick of the server reads — null to ask it.
+     * @param list<string>|null $formats    The formats the ImageMagick of the server reads — null to ask it, the first
+     *                                      time {@see self::readable()} needs them.
      */
     public function __construct( mixed $types = null , mixed $extraTypes = [] , ?array $formats = null )
     {
@@ -68,7 +69,7 @@ final readonly class MediaTypes
         $this->known   = self::sorted( $known ) ;
         $this->types   = self::sorted( self::kept( $types , $known , $issues ) ) ;
         $this->issues  = $issues ;
-        $this->formats = $formats ?? ( class_exists( Imagick::class ) ? Imagick::queryFormats() : [] ) ;
+        $this->formats = $formats ;
     }
 
     /**
@@ -209,28 +210,28 @@ final readonly class MediaTypes
      *
      * @var list<string>
      */
-    public array $issues ;
+    public readonly array $issues ;
 
     /**
-     * The formats the ImageMagick of the server reads.
+     * The formats the ImageMagick of the server reads, null until {@see self::formats()} asks it.
      *
-     * @var list<string>
+     * @var list<string>|null
      */
-    private array $formats ;
+    private ?array $formats ;
 
     /**
      * The types the media library knows and those the instance adds, before it narrows them, by type.
      *
      * @var array<string, MediaType>
      */
-    private array $known ;
+    private readonly array $known ;
 
     /**
      * The types of the instance, by type.
      *
      * @var array<string, MediaType>
      */
-    private array $types ;
+    private readonly array $types ;
 
     /**
      * Builds the list of an instance from its `[medias]` section : its keys `types` and `extraTypes`.
@@ -368,7 +369,7 @@ final readonly class MediaTypes
             $names[] = self::IMAGICK_FORMATS[ $type->mimeType ] ;
         }
 
-        return array_intersect( $names , $this->formats ) !== [] ;
+        return array_intersect( $names , $this->formats() ) !== [] ;
     }
 
     /**
@@ -496,6 +497,19 @@ final readonly class MediaTypes
         }
 
         return $extras ;
+    }
+
+    /**
+     * Returns the formats the ImageMagick of the server reads, and keeps them.
+     *
+     * The first question of a PHP process makes ImageMagick load all its modules : it is asked when an image needs the
+     * answer, never when the list is created, which every request of the media library does.
+     *
+     * @return list<string>
+     */
+    private function formats() :array
+    {
+        return $this->formats ??= class_exists( Imagick::class ) ? Imagick::queryFormats() : [] ;
     }
 
     /**

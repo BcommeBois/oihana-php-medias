@@ -37,6 +37,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Changed
 
+- 2026-12-27 — `MediaTypes` asks ImageMagick for its formats when it has to tell whether an image can be read, no longer when it
+  is created : the first question of a PHP process loads every module of ImageMagick, and most requests do not need the answer.
+  The types taken and refused do not change.
 - 2026-12-27 — Every line of the library is run by a test. What a test cannot cause — the temporary directory of the system
   that cannot be written — is marked in the code (`@codeCoverageIgnore`), four places in all. Four checks that could never
   apply are gone : `MediaPurger` and `mediaKeptPhotoData()` go through what they read, the `init` of
