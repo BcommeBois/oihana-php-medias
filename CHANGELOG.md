@@ -55,5 +55,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-28 — A media thrown away while its record is written (`MediaDocumentsController`, `MediaPropertyWriteTrait`) is refused
+  with its `reason` and its `property`, as when it is refused before the write : the answer had its sentence alone. The rest of
+  the record is written, as before. An application that overrides `fail()` in such a controller calls `parent::fail()`.
 - 2026-12-27 — An icon thrown away while its catalogue is written is refused with its `reason` and its `property`, as when it is
   refused before the write : the answer had its message alone.

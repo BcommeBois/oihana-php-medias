@@ -68,6 +68,8 @@ PATCH /shops/12
 
 `logo` is the key of the media, and `null` takes it out. When the media is refused, **nothing** is written, not even the name : the answer gives the reason (`reason`) and the field at fault (`property`).
 
+One rare case is an exception : someone throws the media away while the record is being saved. The media is refused, with the same answer, but the rest of the record is already written. Read the record again after a refusal.
+
 To show these media in the record, the ArangoDB model declares one relation by property :
 
 ```php

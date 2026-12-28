@@ -311,10 +311,112 @@ final class MediaPropertyWriteTraitTest extends TestCase
         } ;
 
         $response = $this->patch( [ 'color' => '#22C55E' , 'cover' => '1' ] ) ;
+        $refusal  = self::json( $response ) ;
 
         $this->assertSame( 422 , $response->getStatusCode() ) ;
-        $this->assertSame( 'No media "1" can be linked.' , self::json( $response )[ 'details' ] ?? null ) ;
+        $this->assertSame( 'No media "1" can be linked.' , $refusal[ 'details' ] ?? null ) ;
+        $this->assertSame( [ MediaRejection::UNKNOWN_MEDIA , 'cover' ] , [ $refusal[ 'reason' ] ?? null , $refusal[ 'property' ] ?? null ] ) ;
         $this->assertSame( [ '0:medias/2' ] , $this->order( 'cover' ) , 'the former media stays' ) ;
+        $this->assertSame( '#22C55E' , $this->records[ '12' ][ 'color' ] , 'the rest is written' ) ;
+        $this->assertSame( $refusal , self::json( $this->patch( [ 'cover' => '1' ] ) ) , 'the same answer as when it is refused before the write' ) ;
+    }
+
+    /**
+     * Two media are written, the second one leaves meanwhile : the first is linked, and the answer names the second.
+     */
+    public function testTheAnswerNamesTheMediaThatLeft() :void
+    {
+        $this->meanwhile = function() :void
+        {
+            $this->medias->records[ 1 ][ 'trashed' ] = '2026-01-02T10:00:00Z' ;
+        } ;
+
+        foreach ( [ [ 'cover' => '1' , 'logo' => '2' ] , [ 'cover' => '2' , 'logo' => '1' ] ] as $body )
+        {
+            $this->medias->records[ 1 ][ 'trashed' ] = null ;
+
+            $refusal = self::json( $this->patch( $body ) ) ;
+
+            $this->assertSame( MediaRejection::UNKNOWN_MEDIA , $refusal[ 'reason' ] ?? null ) ;
+            $this->assertSame( array_search( '2' , $body , true ) , $refusal[ 'property' ] ?? null ) ;
+        }
+    }
+
+    /**
+     * The property becomes required while its media is taken out : what details the refusal is answered too.
+     */
+    public function testWhatDetailsTheRefusalIsAnswered() :void
+    {
+        $this->patch( [ 'cover' => '1' ] ) ;
+
+        $this->meanwhile = function() :void
+        {
+            $this->properties->change( 'shops.cover' , [ 'required' => true ] ) ;
+        } ;
+
+        $response = $this->patch( [ 'cover' => null ] ) ;
+        $refusal  = self::json( $response ) ;
+
+        $this->assertSame( 409 , $response->getStatusCode() ) ;
+        $this->assertSame( [ MediaRejection::REQUIRED_PROPERTY , 'cover' , 1 ] , [ $refusal[ 'reason' ] ?? null , $refusal[ 'property' ] ?? null , $refusal[ 'count' ] ?? null ] ) ;
+        $this->assertSame( [ '0:medias/1' ] , $this->order( 'cover' ) ) ;
+    }
+
+    /**
+     * A media may still be there and no longer suit its property ; a resource that is created is told of it too.
+     */
+    public function testAMediaThatNoLongerSuitsIsToldForARecordThatIsCreated() :void
+    {
+        $this->meanwhile = function() :void
+        {
+            $this->medias->records[ 0 ][ 'contentSize' ] = 900000 ;
+        } ;
+
+        $post = function() :array
+        {
+            $response = $this->controller()->post( $this->request( HttpMethod::POST , [ 'name' => 'East' , 'logo' => '1' ] ) , new SlimResponse() ) ;
+
+            $this->assertInstanceOf( Response::class , $response ) ;
+
+            return self::json( $response ) ;
+        } ;
+
+        $refusal = $post() ;
+
+        $this->assertSame( [ MediaRejection::NOT_ADMITTED , 'logo' ] , [ $refusal[ 'reason' ] ?? null , $refusal[ 'property' ] ?? null ] ) ;
+        $this->assertCount( 1 , $this->written , 'created without its media' ) ;
+        $this->assertSame( 'East' , $this->records[ '20' ][ 'name' ] ?? null ) ;
+        $this->assertSame( [] , $this->links->edges ) ;
+        $this->assertSame( $refusal , $post() , 'the same answer as when it is refused before the write' ) ;
+        $this->assertCount( 1 , $this->written , 'refused before the write' ) ;
+    }
+
+    /**
+     * The controller is shared : a failure that follows the refusal of a media takes nothing from it, whether it comes from
+     * another request or it takes the place of the refusal.
+     */
+    public function testAnotherFailureTakesNothingOfTheRefusal() :void
+    {
+        $controller = $this->controller() ;
+        $answer     = fn( string $id ) :array => self::json( $controller->patch( $this->request( HttpMethod::PATCH , [ 'logo' => '1' ] ) , new SlimResponse() , [ 'id' => $id ] ) ) ;
+
+        $this->meanwhile = function() :void
+        {
+            $this->medias->records[ 0 ][ 'trashed' ] = '2026-01-02T10:00:00Z' ;
+        } ;
+
+        $refusal = $answer( '12' ) ;
+
+        $this->assertSame( 'logo' , $refusal[ 'property' ] ?? null ) ;
+        $this->assertArrayNotHasKey( 'reason' , self::json( $controller->fail( null , new SlimResponse() , 422 , $refusal[ 'details' ] ) ) , 'forgotten once answered' ) ;
+
+        $this->medias->records[ 0 ][ 'trashed' ] = null ;
+
+        $refused = new ReflectionProperty( ShopsMediaWriteController::class , 'mediaRefusal' ) ;
+        $refused->setValue( $controller , [ 'details' => 'No media "1" can be linked.' , 'options' => [ 'reason' => MediaRejection::UNKNOWN_MEDIA ] ] ) ;
+
+        $this->assertArrayNotHasKey( 'reason' , $answer( '99' ) , 'the shop does not exist' ) ;
+        $this->assertNull( $refused->getValue( $controller ) ) ;
     }
 
     public function testTheNameOfTheFieldInTheRequestMayDiffer() :void

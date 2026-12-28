@@ -14,6 +14,7 @@ use DI\Container ;
 
 use oihana\arango\clients\exceptions\ArangoException ;
 use oihana\arango\enums\Arango ;
+use oihana\enums\Char ;
 use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
@@ -69,6 +70,8 @@ use function oihana\core\container\resolveDependency ;
  *   ({@see MediaReleaser::release()}). The resource is read again after that, with its media.
  * - `PATCH` leaves a media it does not name. `PUT` writes the whole resource : a media it does not name is taken out. `POST`
  *   has nothing to take out.
+ * - A media thrown away between its check and its link is refused with the same answer, its reason and its field ; the rest of
+ *   the resource is written by then.
  * - A media the caller does not read ({@see MediaRelationTrait::mediaRelationCatalogues()}) is answered as one that does not
  *   exist.
  *
@@ -122,6 +125,14 @@ trait MediaPropertyWriteTrait
     protected ?MediaAttacher $mediaAttacher = null ;
 
     /**
+     * The refusal of a media once the resource is written, about to be answered : its sentence, and what the answer adds to
+     * it ; null when there is none.
+     *
+     * @var array{ details: string , options: array<string, mixed> }|null
+     */
+    private ?array $mediaRefusal = null ;
+
+    /**
      * What becomes of a media that leaves its resource ; null keeps every media.
      */
     protected ?MediaReleaser $mediaReleaser = null ;
@@ -130,6 +141,45 @@ trait MediaPropertyWriteTrait
      * The type of the resource ; null when the controller writes no media.
      */
     protected ?MediaResource $mediaResource = null ;
+
+    /**
+     * Answers a failure ; that of a media refused once the resource is written has its reason and its property, as when it is
+     * refused before.
+     *
+     * The refusal leaves the call of the model by an exception, of which the controller answers the status and the sentence
+     * alone. The controller is shared : the refusal is forgotten by the first failure, and only the one that repeats its
+     * sentence takes what it carries.
+     *
+     * @param Request|null         $request  The request.
+     * @param Response|null        $response The response.
+     * @param string|int|null      $code     The status.
+     * @param string|null          $details  The sentence.
+     * @param array<string, mixed> $options  What the answer adds.
+     * @param string|null          $accept   The format the caller accepts.
+     *
+     * @return Response|null
+     */
+    public function fail
+    (
+        ?Request        $request        ,
+        ?Response       $response       ,
+        string|int|null $code    = 400  ,
+        ?string         $details = null ,
+        array           $options = []   ,
+        ?string         $accept  = null
+    )
+    :?Response
+    {
+        $refusal            = $this->mediaRefusal ;
+        $this->mediaRefusal = null ;
+
+        if ( $refusal !== null && $refusal[ Output::DETAILS ] === $details )
+        {
+            $options = [ ...$refusal[ Output::OPTIONS ] , ...$options ] ;
+        }
+
+        return parent::fail( $request , $response , $code , $details , $options , $accept ) ;
+    }
 
     /**
      * Checks the media the request names, then prepares the rest of the document as before.
@@ -293,19 +343,27 @@ trait MediaPropertyWriteTrait
      * @throws BindException
      * @throws ContainerExceptionInterface
      * @throws HttpException              When a media is refused now, though it was not a moment ago : thrown away meanwhile.
-     *                                    The rest of the resource is written.
+     *                                    The rest of the resource is written, and the answer says why ({@see fail()}).
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
      * @throws ValidationException
      */
     protected function writeMediaProperties( ?Request $request , array $init , mixed $result ) :void
     {
+        $property = Char::EMPTY ;
+
         try
         {
-            $this->linkMedias( $request , $init , $result ) ;
+            $this->linkMedias( $request , $init , $result , $property ) ;
         }
         catch ( MediaRejectedException $rejection )
         {
+            $this->mediaRefusal =
+            [
+                Output::DETAILS => $rejection->getMessage() ,
+                Output::OPTIONS => self::mediaRejectionOptions( $property , $rejection ) ,
+            ] ;
+
             throw new HttpException( $rejection->getMessage() , self::mediaRejectionStatus( $rejection ) , $rejection ) ;
         }
     }
@@ -321,9 +379,10 @@ trait MediaPropertyWriteTrait
     /**
      * Links the media the request named to the resource just written, or takes them out ({@see writeMediaProperties()}).
      *
-     * @param Request|null $request The request.
-     * @param array<mixed> $init    The options given to the model.
-     * @param mixed        $result  What the model returned.
+     * @param Request|null $request  The request.
+     * @param array<mixed> $init     The options given to the model.
+     * @param mixed        $result   What the model returned.
+     * @param string       $property The property being written, the one at fault when a media is refused (by reference).
      *
      * @return void
      *
@@ -335,7 +394,7 @@ trait MediaPropertyWriteTrait
      * @throws ReflectionException
      * @throws ValidationException
      */
-    private function linkMedias( ?Request $request , array $init , mixed $result ) :void
+    private function linkMedias( ?Request $request , array $init , mixed $result , string &$property = Char::EMPTY ) :void
     {
         $id        = is_object( $result ) ? ( $result->{ Schema::_KEY } ?? null ) : null ;
         $relations = $init[ Arango::RELATIONS ] ?? null ;
@@ -353,18 +412,19 @@ trait MediaPropertyWriteTrait
 
         try
         {
-            foreach ( $medias as $property => $options )
+            foreach ( $medias as $name => $options )
             {
-                $media   = is_array( $options ) ? ( $options[ Arango::VALUE ] ?? null ) : null ;
-                $removed = [] ;
+                $property = (string) $name ;
+                $media    = is_array( $options ) ? ( $options[ Arango::VALUE ] ?? null ) : null ;
+                $removed  = [] ;
 
                 if ( is_string( $media ) )
                 {
-                    $attacher->replace( $resource , $id , (string) $property , $media , author : $account , removed : $removed ) ;
+                    $attacher->replace( $resource , $id , $property , $media , author : $account , removed : $removed ) ;
                 }
                 else
                 {
-                    $removed = $attacher->clear( $resource , $id , (string) $property ) ;
+                    $removed = $attacher->clear( $resource , $id , $property ) ;
                 }
 
                 $leaving = [ ...$leaving , ...$removed ] ;
@@ -438,6 +498,17 @@ trait MediaPropertyWriteTrait
     }
 
     /**
+     * What the answer to a media a property refuses adds to its sentence : the reason, the property, and what details the
+     * refusal.
+     *
+     * @return array<string, mixed>
+     */
+    private static function mediaRejectionOptions( string $property , MediaRejectedException $rejection ) :array
+    {
+        return [ Output::REASON => $rejection->reason , MediaLinkField::PROPERTY => $property , ...$rejection->details ] ;
+    }
+
+    /**
      * The status of a refusal. A media or a property that is not there is a fault of the request, not of its address : `422`,
      * for a `404` says that the resource does not exist.
      */
@@ -452,7 +523,7 @@ trait MediaPropertyWriteTrait
     }
 
     /**
-     * Answers a media a property refuses : the reason, the property, and what details the refusal.
+     * Answers a media a property refuses ({@see mediaRejectionOptions()}).
      */
     private function rejectMedia( ?Request $request , ?Response $response , string $property , MediaRejectedException $rejection ) :mixed
     {
@@ -462,7 +533,7 @@ trait MediaPropertyWriteTrait
             $response ,
             self::mediaRejectionStatus( $rejection ) ,
             $rejection->getMessage() ,
-            [ Output::REASON => $rejection->reason , MediaLinkField::PROPERTY => $property , ...$rejection->details ]
+            self::mediaRejectionOptions( $property , $rejection )
         ) ;
     }
 }

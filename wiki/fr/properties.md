@@ -68,6 +68,8 @@ PATCH /shops/12
 
 `logo` est la clé du média, et `null` le retire. Si le média est refusé, **rien** n'est écrit, pas même le nom : la réponse donne la raison (`reason`) et le champ en cause (`property`).
 
+Un cas rare fait exception : quelqu'un jette le média pendant que la fiche s'enregistre. Le média est refusé, avec la même réponse, mais le reste de la fiche est déjà écrit. Relisez la fiche après un refus.
+
 Pour montrer ces médias dans la fiche, le modèle ArangoDB déclare une relation par propriété :
 
 ```php
