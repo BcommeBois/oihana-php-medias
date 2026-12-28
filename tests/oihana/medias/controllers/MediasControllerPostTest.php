@@ -257,6 +257,7 @@ final class MediasControllerPostTest extends MediasControllerTestCase
     {
         $this->assertSame( 507 , MediasController::REJECTION_STATUS[ MediaRejection::CATALOGUE_FULL ] ) ;
         $this->assertSame( 507 , MediasController::REJECTION_STATUS[ MediaRejection::STORAGE_FULL   ] ) ;
+        $this->assertSame( [ 422 , 503 ] , [ MediasController::REJECTION_STATUS[ MediaRejection::INFECTED ] , MediasController::REJECTION_STATUS[ MediaRejection::SCANNER_UNAVAILABLE ] ] ) ;
     }
 
     /**

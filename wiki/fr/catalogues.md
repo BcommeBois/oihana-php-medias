@@ -65,7 +65,7 @@ Une copie n'est jamais plus grande que l'original. Un nouveau catalogue d'images
 |---|---|
 | `public` | Les médias publiés du catalogue se lisent sans compte |
 | `autoPublish` | Un fichier est publié dès son entrée. Demande `public` |
-| `security` | Ce qui peut sortir par un lien de partage. Rien par défaut : voir [Liens](links.md#ce-que-le-catalogue-autorise) |
+| `security` | Ce qui peut sortir par un lien de partage, rien par défaut ; et l'examen des fichiers par un antivirus, actif par défaut : voir [Liens](links.md#ce-que-le-catalogue-autorise) |
 | `storage` | Le [stockage](storages.md) où ranger les fichiers |
 | `trashDays` | Le nombre de jours passés dans la corbeille, 30 par défaut |
 

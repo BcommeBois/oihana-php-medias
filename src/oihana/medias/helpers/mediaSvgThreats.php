@@ -38,40 +38,5 @@ function mediaSvgThreats( ?Storage $storage , string $sha256 ) :array
         return [ SvgThreat::UNREADABLE ] ;
     }
 
-    $path = $storage->path( $sha256 ) ;
-
-    if ( $path !== null )
-    {
-        return getSvgThreats( $path ) ;
-    }
-
-    $temporary = tempnam( sys_get_temp_dir() , 'media-svg-' ) ;
-
-    if ( $temporary === false )
-    {
-        // tempnam() fails only when the temporary directory of the system cannot be written either.
-        // @codeCoverageIgnoreStart
-        throw new LogicException( 'No temporary file can be made to read a SVG.' ) ;
-        // @codeCoverageIgnoreEnd
-    }
-
-    try
-    {
-        $stream = $storage->open( $sha256 ) ;
-
-        try
-        {
-            file_put_contents( $temporary , $stream ) ;
-        }
-        finally
-        {
-            fclose( $stream ) ;
-        }
-
-        return getSvgThreats( $temporary ) ;
-    }
-    finally
-    {
-        unlink( $temporary ) ;
-    }
+    return mediaReadStored( $storage , $sha256 , getSvgThreats( ... ) ) ;
 }

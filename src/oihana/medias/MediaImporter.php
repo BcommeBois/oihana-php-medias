@@ -396,7 +396,8 @@ final readonly class MediaImporter
             photoData  : $entry->photoData ,
             filename   : $filename ,
             facts      : $entry->facts ,
-            thumbnail  : $thumbnail
+            thumbnail  : $thumbnail ,
+            examined   : $checked !== null
         ) ;
 
         $media = $this->written( $media , $folders , $folder ) ;

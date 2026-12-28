@@ -53,4 +53,10 @@ class MediaSecurityField
      * one is paused while it is so.
      */
     public const string PASSWORD_REQUIRED = 'passwordRequired' ;
+
+    /**
+     * Whether the files that enter the catalogue are examined by the antivirus ({@see \oihana\medias\MediaFileExaminer}) ; true
+     * by default. A file received by a share link is examined whatever it says.
+     */
+    public const string SCAN = 'scan' ;
 }

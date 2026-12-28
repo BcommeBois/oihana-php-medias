@@ -5,10 +5,14 @@ namespace tests\oihana\medias ;
 use oihana\files\enums\FileMimeType ;
 use oihana\files\exceptions\StorageException ;
 use oihana\files\storage\DiskStorage ;
+use oihana\medias\Catalogues ;
 use oihana\medias\enums\MediaCompanionRole ;
 use oihana\medias\enums\MediaRejection ;
+use oihana\medias\enums\MediaScanVerdict ;
 use oihana\medias\exceptions\MediaRejectedException ;
 use oihana\medias\MediaCompanion ;
+use oihana\medias\MediaFileExaminer ;
+use oihana\medias\MediaScan ;
 use oihana\medias\MediaSubtitler ;
 use oihana\medias\Storages ;
 
@@ -219,6 +223,36 @@ final class MediaSubtitlerTest extends TestCase
         $this->expectException( StorageException::class ) ;
 
         new MediaSubtitler( new Storages( [ self::DISK => $this->storage ] ) )->keep( self::CATALOGUE , 'other' , $this->file() , 'fr' ) ;
+    }
+
+    public function testTheAntivirusExaminesThemOnceTheyCanBeUsed() :void
+    {
+        $logger    = new MemoryLogger() ;
+        $scanner   = new FakeMediaScanner() ;
+        $subtitler = new MediaSubtitler( new Storages( [ self::DISK => $this->storage ] ) , examiner : new MediaFileExaminer( new Catalogues( [] ) , $scanner , $logger ) ) ;
+
+        $subtitler->keep( self::CATALOGUE , self::DISK , $this->file() , 'fr' ) ;
+
+        $this->assertSame( [ self::VTT ] , $scanner->files ) ;
+
+        $scanner->says = new MediaScan( MediaScanVerdict::INFECTED , 'Win.Test.Sample-1' ) ;
+        $reasons       = [] ;
+
+        foreach ( [ 'Hello' , self::VTT . 'There' ] as $content )
+        {
+            try
+            {
+                $subtitler->keep( self::CATALOGUE , self::DISK , $this->file( $content ) , 'fr' , sender : '9001' ) ;
+            }
+            catch ( MediaRejectedException $rejection )
+            {
+                $reasons[] = $rejection->reason ;
+            }
+        }
+
+        $this->assertSame( [ MediaRejection::SUBTITLE , MediaRejection::INFECTED ] , $reasons ) ;
+        $this->assertCount( 1 , $this->kept() , 'the first ones only' ) ;
+        $this->assertSame( [ [ 'catalogue' => self::CATALOGUE , 'file' => 'subtitles (fr)' , 'sender' => '9001' ] ] , array_column( $logger->lines , 2 ) ) ;
     }
 
     public function testTheCheckStoresNothing() :void

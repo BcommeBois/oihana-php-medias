@@ -5,7 +5,8 @@ namespace oihana\medias\enums ;
 use oihana\reflect\traits\ConstantsTrait ;
 
 /**
- * What an examiner says of a file ({@see \oihana\medias\MediaScanner}). Only {@see self::CLEAN} lets a file in.
+ * What an examiner says of a file ({@see \oihana\medias\MediaScanner}). Only {@see self::CLEAN} lets in a file received by a share
+ * link ; {@see self::INFECTED} refuses any.
  *
  * @author  Marc Alcaraz
  * @package oihana\medias\enums
@@ -26,7 +27,7 @@ class MediaScanVerdict
 
     /**
      * The file was not examined, or not whole : it is encrypted, too large, or too long to open. Nothing says it is harmful,
-     * nothing says it is not : someone decides.
+     * nothing says it is not : someone decides for a file received by a share link, and a file sent by an account enters.
      */
     public const string UNEXAMINED = 'unexamined' ;
 }

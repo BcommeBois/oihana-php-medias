@@ -25,8 +25,7 @@ use org\schema\constants\Schema ;
 
 use Psr\Log\LoggerInterface ;
 
-use function oihana\files\archive\isOpaqueArchive ;
-use function oihana\files\isLockedDocument ;
+use function oihana\medias\helpers\mediaUnreadThreat ;
 
 /**
  * Examines the files that wait ({@see MediaDeposits}), and lets the clean ones into their folder.
@@ -34,8 +33,7 @@ use function oihana\files\isLockedDocument ;
  * | What the examiner says ({@see MediaScanner})  | What becomes of the file                                           |
  * | :--                                           | :--                                                                |
  * | clean                                         | it becomes a media of the folder, by the way in ({@see MediaRecorder}) |
- * | clean, but it opens with a password ({@see isLockedDocument()}) | it is held : someone decides                      |
- * | clean, but it is an archive it may not have read ({@see isOpaqueArchive()}) | it is held : someone decides          |
+ * | clean, but it may have left a part aside ({@see mediaUnreadThreat()}) | it is held : someone decides                |
  * | infected                                      | it is refused, and kept closed until its day of purge              |
  * | it could not look into it                     | it is held : someone decides                                       |
  * | nothing : it does not answer                  | it waits, and is examined later                                    |
@@ -220,12 +218,12 @@ final readonly class MediaDepositExaminer
             return $this->refuse( $taken , MediaDepositReason::FILE_LOST ) ;
         }
 
+        $unread = $scan->isClean() ? mediaUnreadThreat( $kept ) : $scan->threat ;
+
         return match ( true )
         {
             $scan->verdict === MediaScanVerdict::INFECTED => $this->refuse( $taken , MediaDepositReason::INFECTED , $scan->threat ) ,
-            !$scan->isClean()                             => $this->hold( $taken , $scan->threat ) ,
-            isLockedDocument( $kept )                     => $this->hold( $taken , self::LOCKED ) ,
-            isOpaqueArchive( $kept )                      => $this->hold( $taken , self::OPAQUE ) ,
+            $unread !== null                              => $this->hold( $taken , $unread ) ,
             default                                       => $this->admit( $taken , $kept ) ,
         } ;
     }
@@ -506,7 +504,8 @@ final readonly class MediaDepositExaminer
                 ...( $closedIn === null ? [] : [ MediaProp::CLOSED_IN => $closedIn ] ) ,
             ] ,
             reusable   : static fn() :bool => false ,
-            filename   : $name
+            filename   : $name ,
+            examined   : true // here, or accepted by a person when it could not be read
         ) ;
 
         return is_object( $media ) ? $media : (object) [] ;

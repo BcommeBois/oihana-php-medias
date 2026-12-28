@@ -8,12 +8,14 @@ use oihana\medias\enums\MediaExternal ;
 use oihana\medias\enums\MediaSecurityField ;
 
 /**
- * The security of a catalogue of the media library : what of it may reach someone without an account, and whether he may
- * send files into it.
+ * The security of a catalogue of the media library : what of it may reach someone without an account, whether he may send
+ * files into it, and whether the files the others send are examined by the antivirus.
  *
  * A catalogue that does not say lets nothing out, and takes nothing in. What it says only tightens the configuration :
  * its `maxExpires` shortens the longest a share link lasts, and never lengthens it. It may also ask a password of every
  * link that is not personal, keep its links from letting download, and keep its folders from being closed.
+ *
+ * Its files are examined unless it says otherwise ({@see MediaFileExaminer}) ; those of a share link always are.
  *
  * ```php
  * $security = MediaSecurity::fromArray( [ 'external' => [ 'link' ] , 'maxExpires' => 15 , 'canDownload' => false ] ) ;
@@ -41,6 +43,7 @@ final readonly class MediaSecurity
      * @param bool         $closedFolders    Whether a folder may be closed.
      * @param bool         $deposit          Whether a link may take files into a folder. It lets nothing out : no way of
      *                                       `$external` is needed, but {@see MediaExternal::CLOSED} for a closed folder.
+     * @param bool         $scan             Whether the files that enter are examined by the antivirus.
      *
      * @throws InvalidArgumentException If a way out is not known or is named twice, or the days are not positive.
      */
@@ -52,7 +55,8 @@ final readonly class MediaSecurity
         public bool  $passwordRequired = false ,
         public bool  $canDownload      = true ,
         public bool  $closedFolders    = true ,
-        public bool  $deposit          = false
+        public bool  $deposit          = false ,
+        public bool  $scan             = true
     )
     {
         foreach ( $external as $way )
@@ -101,6 +105,7 @@ final readonly class MediaSecurity
             MediaSecurityField::CAN_DOWNLOAD      => $definition[ MediaSecurityField::CAN_DOWNLOAD      ] ?? true  ,
             MediaSecurityField::CLOSED_FOLDERS    => $definition[ MediaSecurityField::CLOSED_FOLDERS    ] ?? true  ,
             MediaSecurityField::DEPOSIT           => $definition[ MediaSecurityField::DEPOSIT           ] ?? false ,
+            MediaSecurityField::SCAN              => $definition[ MediaSecurityField::SCAN              ] ?? true  ,
         ] ;
 
         if ( !is_array( $external ) || !array_is_list( $external ) || !array_all( $external , static fn( mixed $way ) :bool => is_string( $way ) ) )
@@ -129,7 +134,8 @@ final readonly class MediaSecurity
             $switches[ MediaSecurityField::PASSWORD_REQUIRED ] === true ,
             $switches[ MediaSecurityField::CAN_DOWNLOAD      ] === true ,
             $switches[ MediaSecurityField::CLOSED_FOLDERS    ] === true ,
-            $switches[ MediaSecurityField::DEPOSIT           ] === true
+            $switches[ MediaSecurityField::DEPOSIT           ] === true ,
+            $switches[ MediaSecurityField::SCAN              ] === true
         ) ;
     }
 
@@ -166,9 +172,9 @@ final readonly class MediaSecurity
     }
 
     /**
-     * Returns the security as a block, its seven keys always there.
+     * Returns the security as a block, its eight keys always there.
      *
-     * @return array{external: list<string>, maxExpires: int|null, notifyManagers: bool, passwordRequired: bool, canDownload: bool, closedFolders: bool, deposit: bool}
+     * @return array{external: list<string>, maxExpires: int|null, notifyManagers: bool, passwordRequired: bool, canDownload: bool, closedFolders: bool, deposit: bool, scan: bool}
      */
     public function toArray() :array
     {
@@ -181,6 +187,7 @@ final readonly class MediaSecurity
             MediaSecurityField::CAN_DOWNLOAD      => $this->canDownload ,
             MediaSecurityField::CLOSED_FOLDERS    => $this->closedFolders ,
             MediaSecurityField::DEPOSIT           => $this->deposit ,
+            MediaSecurityField::SCAN              => $this->scan ,
         ] ;
     }
 }

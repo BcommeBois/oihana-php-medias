@@ -102,6 +102,7 @@ $security->allows( MediaExternal::CLOSED ) ; // false
 | `closedFolders` | When `false`, no folder of the catalogue can be closed |
 | `notifyManagers` | Tell the other managers of a closed folder by email, when a link to this folder is made or resumed |
 | `deposit` | Allow the links that receive files |
+| `scan` | When `false`, the antivirus does not examine the files sent into the catalogue by someone who has an account. `true` by default : see [The antivirus](security.md#the-antivirus) |
 
 ## The deposit link
 

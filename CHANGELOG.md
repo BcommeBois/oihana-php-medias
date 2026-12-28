@@ -9,6 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Added
 
+- 2026-12-28 — The antivirus may examine the files sent by someone who has an account, and no longer those of the share links only.
+  A colleague who puts in the library a table received by mail does not know what it carries.
+  - `MediaFileExaminer` is given to `MediaRecorder`, `MediaSubtitler` and `MediaMover` (`examiner`). Without it, nothing changes.
+  - An infected file is refused : `422`, `infected`. When the antivirus does not answer, the file is refused for now : `503`,
+    `scannerUnavailable`. A file it could not read whole, as a document with a password, enters, and the log says so.
+  - The security of a catalogue has one more key, `scan`, `true` by default : `false` leaves its files alone. A media that goes
+    from such a catalogue to another is examined on the way, with its subtitles. A file of a share link is always examined.
+  - `MediaRecorder::record()` takes `examined`, for a caller that had the file examined already. What an archive tells of where a
+    file comes from does not count.
 - 2026-12-28 — The media no record shows may be found : the filter `used`, `true` or `false`, and its count. A logo stays in
   its catalogue when its shop is gone ; until then, one had to open each media to know which ones still serve.
   - `mediaUsedCondition()` writes the condition of the filter, `mediaUsedExpression()` the value a facet counts. An application

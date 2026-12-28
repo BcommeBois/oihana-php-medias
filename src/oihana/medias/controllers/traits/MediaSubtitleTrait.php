@@ -183,7 +183,15 @@ trait MediaSubtitleTrait
         {
             $file->moveTo( $temporary ) ;
 
-            $companion = $subtitler->keep( self::text( $media , MediaProp::CATALOGUE ) , $storage , $temporary , $language , is_string( $name ) ? $name : null ) ;
+            $companion = $subtitler->keep
+            (
+                self::text( $media , MediaProp::CATALOGUE ) ,
+                $storage ,
+                $temporary ,
+                $language ,
+                is_string( $name ) ? $name : null ,
+                $this->account( $request ) ?? $this->service()
+            ) ;
         }
         catch ( MediaRejectedException $rejection )
         {

@@ -70,7 +70,41 @@ A closed folder only listens to the shares made directly to a person : see [The 
 - **A SVG is inspected.** When it holds code or loads something from elsewhere, it is refused (`unsafeSvg`), and the answer lists what was found (`threats`). It is never changed.
 - **An image is measured before it is opened.** An image tiny in weight but huge in pixels cannot exhaust the memory.
 - **The position of a photo is removed**, unless asked otherwise.
-- **A file from outside is examined** by an antivirus before it enters : see [The deposit link](links.md#the-deposit-link).
+- **An antivirus examines the file** before it enters, when the application gives one : see below.
+
+## The antivirus
+
+`MediaFileExaminer` has a file sent by someone who has an account examined. The application gives it to `MediaRecorder` for the files, to `MediaSubtitler` for the subtitles, and to `MediaMover` for the moves. Without it, these files are not examined.
+
+```php
+use oihana\medias\ClamavScanner ;
+use oihana\medias\MediaFileExaminer ;
+use oihana\medias\MediaMover ;
+use oihana\medias\MediaRecorder ;
+use oihana\medias\MediaSubtitler ;
+
+$examiner = new MediaFileExaminer( $catalogues , new ClamavScanner( timeout : 30 ) , $logger ) ;
+
+$recorder  = new MediaRecorder ( $catalogues , $storages , $model , examiner : $examiner ) ;
+$subtitler = new MediaSubtitler( $storages , examiner : $examiner ) ;
+$mover     = new MediaMover    ( $catalogues , $model , storages : $storages , examiner : $examiner ) ;
+```
+
+The person waits for the answer of the antivirus : give it a short time (`timeout`).
+
+| What the antivirus says | What becomes of the file |
+|---|---|
+| It is clean | It enters |
+| It is infected | It is refused : `422`, `infected`. The log of the application tells what was found |
+| It could not read it whole (a document with a password, for example) | It enters, and the log of the application says so |
+| Nothing : the antivirus does not answer | It is refused : `503`, `scannerUnavailable`. The person may send it again later |
+
+A catalogue may do without it, with `scan` set to `false` in its [security](links.md#what-the-catalogue-allows). Two rules stay :
+
+- **A file received by a deposit link is always examined**, with stricter rules : see [The deposit link](links.md#the-deposit-link).
+- **A media that goes from a catalogue without examination to one with it is examined then**, with its subtitles. The first catalogue is no way round the antivirus.
+
+A file already there is not examined again.
 
 ## The secrets
 

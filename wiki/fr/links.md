@@ -102,6 +102,7 @@ $security->allows( MediaExternal::CLOSED ) ; // false
 | `closedFolders` | À `false`, aucun dossier du catalogue ne peut être fermé |
 | `notifyManagers` | Prévenir par courriel les autres gérants d'un dossier fermé, quand un lien vers ce dossier est créé ou relancé |
 | `deposit` | Permettre les liens qui reçoivent des fichiers |
+| `scan` | À `false`, l'antivirus n'examine pas les fichiers envoyés dans le catalogue par une personne qui a un compte. `true` par défaut : voir [L'antivirus](security.md#lantivirus) |
 
 ## Le lien de dépôt
 

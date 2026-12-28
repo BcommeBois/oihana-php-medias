@@ -38,6 +38,7 @@ final class MediaSecurityTest extends TestCase
             'a download, yes or no'  => [ [ 'canDownload' => 'no'      ] ] ,
             'closed, yes or no'      => [ [ 'closedFolders' => []      ] ] ,
             'files, yes or no'       => [ [ 'deposit' => 1             ] ] ,
+            'examined, yes or no'    => [ [ 'scan' => 'no'             ] ] ,
         ] ;
     }
 
@@ -46,7 +47,7 @@ final class MediaSecurityTest extends TestCase
         $security = MediaSecurity::fromArray( [] ) ;
 
         $this->assertFalse( $security->allows( 'link' ) ) ;
-        $this->assertSame( [ 'external' => [] , 'maxExpires' => null , 'notifyManagers' => false , 'passwordRequired' => false , 'canDownload' => true , 'closedFolders' => true , 'deposit' => false ] , $security->toArray() ) ;
+        $this->assertSame( [ 'external' => [] , 'maxExpires' => null , 'notifyManagers' => false , 'passwordRequired' => false , 'canDownload' => true , 'closedFolders' => true , 'deposit' => false , 'scan' => true ] , $security->toArray() ) ;
     }
 
     public function testTellsTheRulesOfTheLinks() :void
@@ -66,13 +67,14 @@ final class MediaSecurityTest extends TestCase
             'canDownload'      => false ,
             'closedFolders'    => false ,
             'deposit'          => true ,
+            'scan'             => false ,
         ]) ;
 
         $this->assertTrue( $security->allows( 'closed' ) ) ;
         $this->assertFalse( $security->allows( 'link' ) ) ;
         $this->assertSame
         (
-            [ 'external' => [ 'code' , 'closed' ] , 'maxExpires' => 10 , 'notifyManagers' => true , 'passwordRequired' => true , 'canDownload' => false , 'closedFolders' => false , 'deposit' => true ] ,
+            [ 'external' => [ 'code' , 'closed' ] , 'maxExpires' => 10 , 'notifyManagers' => true , 'passwordRequired' => true , 'canDownload' => false , 'closedFolders' => false , 'deposit' => true , 'scan' => false ] ,
             $security->toArray()
         ) ;
     }

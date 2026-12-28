@@ -21,8 +21,11 @@ use oihana\medias\enums\MediaNature ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaQuery ;
 use oihana\medias\enums\MediaRejection ;
+use oihana\medias\enums\MediaScanVerdict ;
 use oihana\medias\enums\MediaUploadField ;
 use oihana\medias\MediaCompanion ;
+use oihana\medias\MediaFileExaminer ;
+use oihana\medias\MediaScan ;
 use oihana\medias\MediaSubtitler ;
 use oihana\medias\MediaThumbnailer ;
 
@@ -33,6 +36,9 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 use Psr\Http\Message\ResponseInterface as Response ;
 
 use Slim\Psr7\UploadedFile ;
+
+use tests\oihana\medias\FakeMediaScanner ;
+use tests\oihana\medias\MemoryLogger ;
 
 /**
  * Tests of the subtitles kept with a video, in {@see MediasController} : given in a language, read, replaced, taken away.
@@ -298,6 +304,29 @@ final class MediasControllerSubtitleTest extends MediasControllerTestCase
     }
 
     // ------------------------------------------------------------------ given, replaced, taken away
+
+    public function testSubtitlesInWhichTheAntivirusFindsSomethingAreRefusedAndTheirSenderIsNamed() :void
+    {
+        $key        = $this->sent( $this->mp4() ) ;
+        $logger     = new MemoryLogger() ;
+        $scanner    = new FakeMediaScanner() ;
+        $controller = $this->complete() ;
+
+        $scanner->says = new MediaScan( MediaScanVerdict::INFECTED , 'Win.Test.Sample-1' ) ;
+
+        new ReflectionProperty( MediasController::class , 'subtitler' )
+            ->setValue( $controller , new MediaSubtitler( $this->storages , examiner : new MediaFileExaminer( new Catalogues( [] ) , $scanner , $logger ) ) ) ;
+
+        $request = $this->request( HttpMethod::POST , '/medias/' . $key . '/subtitles' )
+                        ->withParsedBody( [ Schema::IN_LANGUAGE => self::FRENCH ] )
+                        ->withUploadedFiles( [ MediaUploadField::FILE => $this->vtt() ] ) ;
+
+        $response = $this->answered( $controller->postSubtitle( $request , $this->response() , [ Schema::ID => $key ] ) ) ;
+
+        $this->assertSame( [ HttpStatusCode::UNPROCESSABLE_ENTITY , MediaRejection::INFECTED ] , self::refusal( $response ) ) ;
+        $this->assertSame( [] , $this->subtitles( $key ) ) ;
+        $this->assertNotNull( $logger->lines[ 0 ][ 2 ][ 'sender' ] ?? null ) ;
+    }
 
     public function testAVideoIsGivenItsSubtitles() :void
     {

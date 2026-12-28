@@ -8,6 +8,7 @@ use ImagickPixel ;
 use oihana\files\storage\DiskStorage ;
 use oihana\medias\MediaDepositExaminer ;
 use oihana\medias\MediaDeposits ;
+use oihana\medias\MediaFileExaminer ;
 use oihana\medias\MediaFolders ;
 use oihana\medias\MediaRecorder ;
 use oihana\medias\MediaShareEvents ;
@@ -62,6 +63,11 @@ trait MediaDepositsFixtureTrait
     protected MediaDepositsModel $waiting ;
 
     /**
+     * The antivirus of the files an account sends : no deposit is given to it.
+     */
+    protected FakeMediaScanner $wayIn ;
+
+    /**
      * The directory of the waiting room.
      */
     protected RoomStorage $yard ;
@@ -85,7 +91,10 @@ trait MediaDepositsFixtureTrait
         $this->scanner = new FakeMediaScanner() ;
         $this->tree    = new MediaFoldersModel() ;
         $this->waiting = new MediaDepositsModel() ;
+        $this->wayIn   = new FakeMediaScanner() ;
         $this->yard    = new RoomStorage( new DiskStorage( $this->files . '/room' ) , 10 * 1024 ** 3 ) ;
+
+        $this->wayIn->works = false ;
 
         $this->tree->folders[] = [ '_key' => '200' , 'name' => 'Decks' , 'catalogue' => 'posters' , 'isPartOf' => null , 'ancestors' => [] ] ;
     }
@@ -99,7 +108,7 @@ trait MediaDepositsFixtureTrait
         (
             $this->room() ,
             $this->scanner ,
-            new MediaRecorder( $this->catalogues , new Storages( [ 'disk' => new DiskStorage( $this->files . '/storage' ) ] ) , $this->library , fn() :string => $this->now ) ,
+            new MediaRecorder( $this->catalogues , new Storages( [ 'disk' => new DiskStorage( $this->files . '/storage' ) ] ) , $this->library , fn() :string => $this->now , examiner : new MediaFileExaminer( $this->catalogues , $this->wayIn ) ) ,
             new MediaFolders( $this->tree , $this->library ) ,
             new MediaShareEvents( $this->lines )
         ) ;

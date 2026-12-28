@@ -1115,7 +1115,7 @@ final readonly class MediaCatalogues
      *
      * @param MediaSecurity $security The security.
      *
-     * @return array{external: list<string>, maxExpires: int|null, notifyManagers: bool, passwordRequired: bool, canDownload: bool, closedFolders: bool, deposit: bool}|null
+     * @return array{external: list<string>, maxExpires: int|null, notifyManagers: bool, passwordRequired: bool, canDownload: bool, closedFolders: bool, deposit: bool, scan: bool}|null
      */
     private static function secured( MediaSecurity $security ) :?array
     {

@@ -68,7 +68,8 @@ trait MediaMoveTrait
      * `duplicate` (the record that holds the file in `media`), `catalogueFull`, `archivedCatalogue`, `unknownCatalogue`
      * — and `409 notAdmitted` when a property the media is linked to does not take the target, its links in `usages`.
      * A folder that is not one of the target : `422`, as for a sending. A media the resources use, that would lose its
-     * publication or go to a closed folder : `409 used`, confirmed by `?force=true`, or `409 requiredProperty`.
+     * publication or go to a closed folder : `409 used`, confirmed by `?force=true`, or `409 requiredProperty`. A media that
+     * leaves a catalogue whose files are not examined for one whose files are : `422 infected`, or `503 scannerUnavailable`.
      *
      * The record lies in the folder given, or at the root of the target ; it loses the data of the photo the target
      * drops, and its publication when the target is not public.
@@ -82,8 +83,8 @@ trait MediaMoveTrait
      *
      * @throws BindException    If the bind variable of the rule is already bound to another value.
      * @throws CasbinException  When a capability cannot be checked.
-     * @throws LogicException   When the controller has no move, or no temporary file can be made to read a SVG.
-     * @throws StorageException When the storage of a SVG cannot be read.
+     * @throws LogicException   When the controller has no move, or no temporary file can be made to read the file.
+     * @throws StorageException When the storage of the file cannot be read.
      */
     public function move( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {

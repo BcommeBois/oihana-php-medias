@@ -9,9 +9,11 @@ use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\exceptions\BindException ;
+use oihana\files\exceptions\FileException ;
 use oihana\files\exceptions\StorageException ;
 use oihana\medias\embeds\MediaEmbedRecorder ;
 use oihana\medias\embeds\MediaEmbeds ;
+use oihana\medias\enums\MediaCompanionRole ;
 use oihana\medias\enums\MediaDuplicates ;
 use oihana\medias\enums\MediaExifData ;
 use oihana\medias\enums\MediaLinkField ;
@@ -39,13 +41,15 @@ use function oihana\medias\helpers\mediaAutoPublication ;
 use function oihana\medias\helpers\mediaExisting ;
 use function oihana\medias\helpers\mediaFormat ;
 use function oihana\medias\helpers\mediaHasPixels ;
+use function oihana\medias\helpers\mediaReadStored ;
 use function oihana\medias\helpers\mediaTrashCondition ;
 
 /**
  * Moves a media from its catalogue to another one : the same record, the same key, the same file.
  *
- * The target is checked as a sending would check the file, with what the record already tells — only a SVG is read
- * again —, in this order, and the first that fails refuses the move with a {@see MediaRejectedException} :
+ * The target is checked as a sending would check the file, with what the record already tells — only a SVG is read again, and
+ * a file no antivirus examined —, in this order, and the first that fails refuses the move with a
+ * {@see MediaRejectedException} :
  *
  * 1. the media is there, out of the trash ;
  * 2. the target exists, and takes new media — the catalogue it leaves may be archived ;
@@ -61,7 +65,9 @@ use function oihana\medias\helpers\mediaTrashCondition ;
  * 9. a SVG does no more than draw ({@see mediaAssertSafeRecord()}) — else what was found, in `details.threats` : it may have
  *    come in before the way in looked into it, and the target may be public ;
  * 10. a media the resources use stays shown there : a move that ends its publication, or puts it in a closed folder, is
- *     confirmed first, and refused when a property needs the media ({@see MediaAttacher::assertReleasable()}).
+ *     confirmed first, and refused when a property needs the media ({@see MediaAttacher::assertReleasable()}) ;
+ * 11. the antivirus finds nothing in its file, nor in its subtitles ({@see MediaFileExaminer}), when it leaves a catalogue
+ *     whose files are not examined for one whose files are : going by the first would let anything in the second.
  *
  * Then the record is written once : its catalogue ; its folder, the root of the target when none is given ; the data
  * of the photo the target drops (`contentLocation`, `dateCreated`, the author and the camera of `exifData`) — never
@@ -100,7 +106,8 @@ final readonly class MediaMover
      *                                          none.
      * @param MediaEmbeds           $embeds     The sites whose media the instance takes : a media of any other does not
      *                                          move, whatever the target says.
-     * @param Storages|null         $storages   The storages, to read a SVG again ; null reads none, and lets it move.
+     * @param Storages|null         $storages   The storages, to read a file again ; null reads none, and lets it move.
+     * @param MediaFileExaminer|null $examiner  Has the antivirus examine a file ; null examines none.
      */
     public function __construct
     (
@@ -113,7 +120,8 @@ final readonly class MediaMover
         private ?MediaShares          $shares     = null ,
         private ?MediaShareLinks      $links      = null ,
         private MediaEmbeds           $embeds     = new MediaEmbeds() ,
-        private ?Storages             $storages   = null
+        private ?Storages             $storages   = null ,
+        private ?MediaFileExaminer    $examiner   = null
     )
     {
     }
@@ -163,6 +171,7 @@ final readonly class MediaMover
         Schema::WIDTH            => Filter::NUMBER  ,
         MediaProp::CATALOGUE     => Filter::DEFAULT ,
         MediaProp::CLOSED_IN     => Filter::DEFAULT ,
+        MediaProp::COMPANIONS    => Filter::DEFAULT ,
         MediaProp::NATURE        => Filter::DEFAULT ,
         MediaProp::SOURCE        => Filter::DEFAULT ,
         MediaProp::STORAGE       => Filter::DEFAULT ,
@@ -203,16 +212,18 @@ final readonly class MediaMover
      * @param string      $catalogue The key of the target.
      * @param string|null $folder    The key of a folder of the target ; null for its root.
      * @param bool        $confirmed Whether the caller confirms that the resources that use the media no longer show it.
+     * @param string|null $account   The key of the user who moves it, for the journal ; null for a service, or from the console.
      *
      * @return object The record, with the fields of {@see self::FIELDS}.
      *
      * @throws BindException
+     * @throws FileException            When the file to examine cannot be read whole.
      * @throws InvalidArgumentException When the folder is not one of the target.
-     * @throws LogicException           When no temporary file can be made to read a SVG.
+     * @throws LogicException           When no temporary file can be made to read the file.
      * @throws MediaRejectedException   When the move is refused.
-     * @throws StorageException         When the storage of a SVG cannot be read.
+     * @throws StorageException         When the storage of the file cannot be read.
      */
-    public function check( string $key , string $catalogue , ?string $folder = null , bool $confirmed = false ) :object
+    public function check( string $key , string $catalogue , ?string $folder = null , bool $confirmed = false , ?string $account = null ) :object
     {
         $media = $this->read( $key ) ?? throw new MediaRejectedException
         (
@@ -257,6 +268,8 @@ final readonly class MediaMover
         {
             $this->attacher?->assertReleasable( [ $key ] , $confirmed ) ;
         }
+
+        $this->assertClean( $media , $catalogue , $account ) ;
 
         return $media ;
     }
@@ -317,14 +330,15 @@ final readonly class MediaMover
      * @return array<string, mixed> The fields written.
      *
      * @throws BindException
+     * @throws FileException            When the file to examine cannot be read whole.
      * @throws InvalidArgumentException When the folder is not one of the target.
-     * @throws LogicException           When no temporary file can be made to read a SVG.
+     * @throws LogicException           When no temporary file can be made to read the file.
      * @throws MediaRejectedException   When the move is refused.
-     * @throws StorageException         When the storage of a SVG cannot be read.
+     * @throws StorageException         When the storage of the file cannot be read.
      */
     public function move( string $key , string $catalogue , ?string $folder = null , ?string $account = null , bool $confirmed = false ) :array
     {
-        $media    = $this->check( $key , $catalogue , $folder , $confirmed ) ;
+        $media    = $this->check( $key , $catalogue , $folder , $confirmed , $account ) ;
         $rules    = $this->catalogues->get( $catalogue ) ;
         $closedIn = $this->folders?->closedInOf( $folder ) ;
 
@@ -357,6 +371,42 @@ final readonly class MediaMover
         $this->links?->removeOf( MediaShareObject::MEDIA , $key ) ;
 
         return $fields ;
+    }
+
+    /**
+     * Refuses a media in which the antivirus finds something, when it leaves a catalogue whose files are not examined for one
+     * whose files are : its file, and its subtitles — its picture was made here. A file that is no longer on its storage
+     * holds nothing to look for.
+     *
+     * @throws FileException          When a file cannot be read whole.
+     * @throws LogicException         When no temporary file can be made.
+     * @throws MediaRejectedException
+     * @throws StorageException       When the storage cannot be read.
+     */
+    private function assertClean( object $media , string $catalogue , ?string $account ) :void
+    {
+        $examiner = $this->examiner ;
+        $storage  = $this->storages?->get( self::text( $media->{ MediaProp::STORAGE } ?? null ) ) ;
+
+        if ( $examiner === null || $storage === null || $examiner->examines( self::text( $media->{ MediaProp::CATALOGUE } ?? null ) ) )
+        {
+            return ;
+        }
+
+        $name  = sprintf( 'the media "%s"' , self::text( $media->{ Schema::_KEY } ?? null ) ) ;
+        $files =
+        [
+            self::text( $media->{ Schema::SHA256 } ?? null ) ,
+            ...array_map( static fn( MediaCompanion $companion ) :string => $companion->sha256 , MediaCompanion::of( $media , MediaCompanionRole::SUBTITLE ) ) ,
+        ] ;
+
+        foreach ( $files as $sha256 )
+        {
+            if ( $sha256 !== '' && $storage->has( $sha256 ) )
+            {
+                mediaReadStored( $storage , $sha256 , static fn( string $file ) => $examiner->examine( $catalogue , $file , $name , $account ) ) ;
+            }
+        }
     }
 
     /**
@@ -545,7 +595,7 @@ final readonly class MediaMover
     }
 
     /**
-     * Refuses a SVG that does more than draw. It is the only check that opens the file, so it comes last.
+     * Refuses a SVG that does more than draw : its file is read again, once the record alone refuses nothing.
      *
      * @throws LogicException         When no temporary file can be made.
      * @throws MediaRejectedException

@@ -150,7 +150,7 @@ final class MediaDepositDoctorTest extends TestCase
     {
         $this->scanner->works = false ;
 
-        $this->assertSame( [ 'The examiner of the files sent by the share links does not answer, the files wait : The examiner is stopped.' ] , $this->doctor()->alerts() ) ;
+        $this->assertSame( [ 'The antivirus does not answer. The files sent by the share links wait ; those sent into a catalogue whose files are examined are refused : The examiner is stopped.' ] , $this->doctor()->alerts() ) ;
 
         $this->scanner->works = true ;
         $this->scanner->error = new MediaScannerUnavailableException( 'Too many calls.' ) ;

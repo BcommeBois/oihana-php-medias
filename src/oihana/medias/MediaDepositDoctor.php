@@ -114,7 +114,7 @@ final readonly class MediaDepositDoctor
         }
         catch ( MediaScannerUnavailableException $error )
         {
-            return [ sprintf( 'The examiner of the files sent by the share links does not answer, the files wait : %s' , $error->getMessage() ) ] ;
+            return [ sprintf( 'The antivirus does not answer. The files sent by the share links wait ; those sent into a catalogue whose files are examined are refused : %s' , $error->getMessage() ) ] ;
         }
 
         $nested = 'empty' ;

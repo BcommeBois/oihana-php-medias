@@ -21,10 +21,12 @@ use oihana\medias\embeds\MediaEmbedRecorder ;
 use oihana\medias\embeds\MediaEmbeds ;
 use oihana\medias\embeds\Vimeo ;
 use oihana\medias\enums\MediaDuplicates ;
+use oihana\medias\enums\MediaScanVerdict ;
 use oihana\medias\exceptions\MediaRejectedException ;
 use oihana\medias\MediaAttacher ;
 use oihana\medias\MediaConversion ;
 use oihana\medias\MediaExporter ;
+use oihana\medias\MediaFileExaminer ;
 use oihana\medias\MediaFolders ;
 use oihana\medias\MediaImport ;
 use oihana\medias\MediaImporter ;
@@ -36,6 +38,7 @@ use oihana\medias\MediaRecorder ;
 use oihana\medias\MediaResource ;
 use oihana\medias\MediaResourceIdentifiers ;
 use oihana\medias\MediaResources ;
+use oihana\medias\MediaScan ;
 use oihana\medias\MediaSubtitler ;
 use oihana\medias\MediaThumbnailer ;
 use oihana\medias\Storages ;
@@ -94,6 +97,11 @@ final class MediaImporterTest extends TestCase
 
     private MediaRecordsModel $medias ;
 
+    /**
+     * The antivirus ; null examines none.
+     */
+    private ?FakeMediaScanner $scanner ;
+
     private MediaExporterModel $shows ;
 
     private MockHandler $site ;
@@ -118,6 +126,7 @@ final class MediaImporterTest extends TestCase
         $this->meanwhile = null ;
         $this->medias    = new MediaRecordsModel() ;
         $this->rules     = [] ;
+        $this->scanner   = null ;
         $this->shows     = new MediaExporterModel( [ [ '_key' => '811' , 'number' => 'S-204' ] , [ '_key' => '812' , 'number' => 505 ] , [ '_key' => '813' , 'number' => 'twice' ] , [ '_key' => '814' , 'number' => 'twice' ] ] ) ;
         $this->site      = new MockHandler() ;
         $this->storage   = new DiskStorage( $this->directory . '/files' ) ;
@@ -148,6 +157,7 @@ final class MediaImporterTest extends TestCase
         $catalogues  = $this->catalogues() ;
         $storages    = new Storages( [ 'disk' => $this->storage ] ) ;
         $thumbnailer = new MediaThumbnailer( $storages ) ;
+        $examiner    = $this->scanner === null ? null : new MediaFileExaminer( $catalogues , $this->scanner ) ;
 
         $resources = new MediaResources
         ([
@@ -168,8 +178,8 @@ final class MediaImporterTest extends TestCase
             medias        : $medias ?? $this->medias ,
             folders       : new MediaFolders( $this->folders , $this->medias ) ,
             storages      : $storages ,
-            recorder      : new MediaRecorder( $catalogues , $storages , $records ?? $this->medias , fn() :string => $this->clock() , thumbnailer : $thumbnailer ) ,
-            subtitler     : new MediaSubtitler( $storages ) ,
+            recorder      : new MediaRecorder( $catalogues , $storages , $records ?? $this->medias , fn() :string => $this->clock() , thumbnailer : $thumbnailer , examiner : $examiner ) ,
+            subtitler     : new MediaSubtitler( $storages , examiner : $examiner ) ,
             embedRecorder : $embeds ? new MediaEmbedRecorder( $catalogues , $this->medias , new MediaEmbeds() , new MediaEmbedReader( new Client( [ 'handler' => HandlerStack::create( $this->site ) ] ) ) , thumbnailer : $thumbnailer ) : null ,
             attacher      : $linked ? new MediaAttacher( $this->links , $this->medias , $properties , 'medias' ) : null ,
             resources     : $resources ,
@@ -737,6 +747,36 @@ final class MediaImporterTest extends TestCase
 
         $this->assertSame( [ 'Film' => 'tooLarge' ] , self::reasons( $this->import( [ $film ] , $contents )->refused ) ) ;
         $this->assertSame( [] , iterator_to_array( $this->storage->keys() , false ) ) ;
+    }
+
+    /**
+     * 🔑 An archive that says a file was received by a link, and so examined, is not believed.
+     */
+    public function testAnInfectedFileStaysOutWhateverTheArchiveTells() :void
+    {
+        $this->scanner       = new FakeMediaScanner() ;
+        $this->scanner->says = new MediaScan( MediaScanVerdict::INFECTED , 'Win.Test.Sample-1' ) ;
+
+        $medias = [ self::told( 'one' , 'One' ) , self::told( 'two' , 'Two' , [ 'provenance' => 'deposited' ] ) ] ;
+
+        $this->assertSame( [ 'One' => 'infected' , 'Two' => 'infected' ] , self::reasons( $this->import( $medias , [ 'one' , 'two' ] )->refused ) ) ;
+        $this->assertSame( [] , iterator_to_array( $this->storage->keys() , false ) ) ;
+    }
+
+    public function testAVideoWithSubtitlesIsExaminedOnceByAnImport() :void
+    {
+        $this->scanner = new FakeMediaScanner() ;
+
+        [ $film , $contents ] = self::film() ;
+
+        $importer = $this->importer() ;
+        $file     = self::archive( $this->directory . '/posters.zip' , [ 'medias' => [ $film ] ] , $contents ) ;
+
+        $importer->import( $file , null , true ) ;
+
+        $this->assertCount( 1 , $this->medias->records ) ;
+        $this->assertSame( 1 , array_count_values( $this->scanner->files )[ self::MP4 ] ?? 0 ) ;
+        $this->assertContains( self::VTT , $this->scanner->files ) ;
     }
 
     public function testAVideoHasSubtitlesInSoManyLanguages() :void

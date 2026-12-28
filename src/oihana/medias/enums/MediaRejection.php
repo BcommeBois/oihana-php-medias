@@ -62,6 +62,11 @@ class MediaRejection
     public const string INACTIVE_PROPERTY = 'inactiveProperty' ;
 
     /**
+     * The antivirus found something harmful in the file ({@see \oihana\medias\MediaFileExaminer}).
+     */
+    public const string INFECTED = 'infected' ;
+
+    /**
      * The share link has taken all the files, or all the bytes, it takes.
      */
     public const string LINK_FULL = 'linkFull' ;
@@ -113,6 +118,11 @@ class MediaRejection
      * A media is moved to the catalogue it is already in.
      */
     public const string SAME_CATALOGUE = 'sameCatalogue' ;
+
+    /**
+     * The antivirus gives no verdict on the file : it does not answer, or breaks off. The file may be sent again later.
+     */
+    public const string SCANNER_UNAVAILABLE = 'scannerUnavailable' ;
 
     /**
      * The storage would have less room left than the media library keeps free (`minFreeBytes`).

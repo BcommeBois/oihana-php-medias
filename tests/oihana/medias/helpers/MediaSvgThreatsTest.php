@@ -71,11 +71,11 @@ final class MediaSvgThreatsTest extends TestCase
     {
         $this->storage->local = $local ;
 
-        $before = glob( sys_get_temp_dir() . '/media-svg-*' ) ;
+        $before = glob( sys_get_temp_dir() . '/media-read-*' ) ;
 
         $this->assertSame( [ SvgThreat::EVENT , SvgThreat::SCRIPT ] , mediaSvgThreats( $this->storage , $this->store( '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script/></svg>' ) ) ) ;
         $this->assertSame( [] , mediaSvgThreats( $this->storage , $this->store( '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h4"/></svg>' ) ) ) ;
-        $this->assertSame( $before , glob( sys_get_temp_dir() . '/media-svg-*' ) ) ;
+        $this->assertSame( $before , glob( sys_get_temp_dir() . '/media-read-*' ) ) ;
     }
 
     public function testASvgThatIsNotThereIsNotSafe() :void

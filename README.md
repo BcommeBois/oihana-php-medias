@@ -13,7 +13,7 @@ resized copies on demand, folders, sharing, public links, and media attached to 
 - **Catalogues** — every media belongs to one catalogue, which says what it takes (types, weight, pixels, embedded videos) and
   who may read, send, publish and manage it.
 - **Checked uploads** — the type is read in the file, never in its name ; a SVG that could run code is refused ; an antivirus
-  may examine the files received from outside.
+  may examine each file before it enters.
 - **Copies on demand** — thumbnails and resized images, made at the first request, in the formats of the catalogue.
 - **Folders, moves and trash** — a tree by catalogue, closed folders, and a trash emptied after a delay.
 - **Sharing** — with a user or a role, by a public link, with a code, or as a file drop ; every opening is told in a journal.

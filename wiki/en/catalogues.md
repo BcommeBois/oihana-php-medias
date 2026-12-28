@@ -65,7 +65,7 @@ A copy is never larger than the original. A new catalogue of images must name it
 |---|---|
 | `public` | The published media of the catalogue are read without an account |
 | `autoPublish` | A file is published as soon as it enters. Needs `public` |
-| `security` | What may leave by a share link. Nothing by default : see [Links](links.md#what-the-catalogue-allows) |
+| `security` | What may leave by a share link, nothing by default ; and the examination of the files by an antivirus, on by default : see [Links](links.md#what-the-catalogue-allows) |
 | `storage` | The [storage](storages.md) where the files are kept |
 | `trashDays` | The number of days spent in the trash, 30 by default |
 

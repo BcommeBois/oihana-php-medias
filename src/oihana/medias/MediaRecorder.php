@@ -67,15 +67,17 @@ use function oihana\medias\helpers\mediaPhotoFields ;
  * 5. an image gives its dimensions without being decoded — those of the image turned upright, as it is seen —, and
  *    has no more pixels than the catalogue takes. A SVG gives those its file tells ({@see getSvgDimensions()}) : it has no
  *    pixels, so no limit is checked, and one that tells nothing enters without any ;
- * 6. an image the catalogue keeps in another type ({@see Catalogue::conversion()}) is written in it : this new file is the
+ * 6. the antivirus finds nothing in it ({@see MediaFileExaminer}), when one is given and the catalogue has its files
+ *    examined — before anything opens the file whole ;
+ * 7. an image the catalogue keeps in another type ({@see Catalogue::conversion()}) is written in it : this new file is the
  *    one kept, weighed and compared from here on, and the file received is left aside ;
- * 7. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
- * 8. there is room : the files of the catalogue, its trash included, stay within its `maxTotalBytes`, and its storage
+ * 8. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
+ * 9. there is room : the files of the catalogue, its trash included, stay within its `maxTotalBytes`, and its storage
  *    keeps its own `minFreeBytes` free ({@see Storages::minFreeBytes()}) — a file the storage already holds takes no
  *    more room on it ;
- * 9. the file is stored by its hash, in the storage of the catalogue — after the picture sent with it, when the file is
+ * 10. the file is stored by its hash, in the storage of the catalogue — after the picture sent with it, when the file is
  *    not an image : one that cannot be used refuses the file too ({@see MediaThumbnailer}) ;
- * 10. the record is written — its `additionalType` told by the type of its content (`ImageObject`, `VideoObject`,
+ * 11. the record is written — its `additionalType` told by the type of its content (`ImageObject`, `VideoObject`,
  *    `AudioObject`, or `MediaObject`), and what an image tells of itself, as its catalogue and the sending keep it
  *    ({@see mediaKeptPhotoData()}, {@see mediaPhotoFields()}) : the position, the camera, the author in
  *    `contentLocation` and `exifData` ; the date of the shot, the caption and the keywords when the caller gives none
@@ -129,6 +131,7 @@ final class MediaRecorder
      *                                           refused, whatever its catalogue says.
      * @param MediaThumbnailer|null  $thumbnailer Keeps the picture sent with a file that is not an image ; null for one made
      *                                           of the storages, the types and the alerter given here.
+     * @param MediaFileExaminer|null $examiner   Has the antivirus examine a file ; null examines none.
      *
      * @throws InvalidArgumentException When the timezone is not one PHP knows.
      */
@@ -141,7 +144,8 @@ final class MediaRecorder
         ?string                                $timezone    = null ,
         private readonly ?MediaRoomAlerter     $alerter     = null ,
         private readonly MediaTypes            $types       = new MediaTypes() ,
-        ?MediaThumbnailer                      $thumbnailer = null
+        ?MediaThumbnailer                      $thumbnailer = null ,
+        private readonly ?MediaFileExaminer    $examiner    = null
     )
     {
         $timezone ??= date_default_timezone_get() ;
@@ -327,6 +331,7 @@ final class MediaRecorder
      * @param list<string>              $mimeTypes  The types the property the file is sent through takes ; none, any. The name or the tracks tell a type only when the property takes it ; the property itself judges the media afterwards.
      * @param MediaFacts|null           $facts      What the sender tells of the file, that the library does not measure ; what tells nothing of its type is left aside. A record the rule `reuse` returns stays as it is.
      * @param string|null               $thumbnail  The path of the picture that shows a file that is not an image ({@see MediaThumbnailer}) ; left aside for an image, and for a record the rule `reuse` returns.
+     * @param bool                      $examined   Whether the antivirus has examined the file already : it is not asked again. Never what the sender says.
      *
      * @return mixed The record written — or, with the rule `reuse`, the record that already held the file.
      *
@@ -350,7 +355,8 @@ final class MediaRecorder
         ?string     $filename   = null ,
         array       $mimeTypes  = [] ,
         ?MediaFacts $facts      = null ,
-        ?string     $thumbnail  = null
+        ?string     $thumbnail  = null ,
+        bool        $examined   = false
     )
     :mixed
     {
@@ -371,7 +377,18 @@ final class MediaRecorder
 
         try
         {
-            $entry = $this->inspect( $rules , $file , [ $filename , $fields[ Schema::NAME ] ?? null ] , $mimeTypes , $fields[ MediaProp::CLOSED_IN ] ?? null , $reusable , $converted ) ;
+            $entry = $this->inspect
+            (
+                rules     : $rules ,
+                file      : $file ,
+                names     : [ $filename , $fields[ Schema::NAME ] ?? null ] ,
+                mimeTypes : $mimeTypes ,
+                closedIn  : $fields[ MediaProp::CLOSED_IN ] ?? null ,
+                reusable  : $reusable ,
+                converted : $converted ,
+                examined  : $examined ,
+                sender    : $fields[ Schema::AUTHOR ] ?? $fields[ MediaProp::SERVICE ] ?? null
+            ) ;
 
             $stored = $converted ?? $file ;
 
@@ -655,13 +672,15 @@ final class MediaRecorder
      * @param Closure(string):bool|null $reusable  Whether the rule `reuse` may return the record of a key ; null for any.
      * @param string|null               $converted Set to the path of the file to keep, when the catalogue keeps the image in
      *                                             another type : the caller removes it, even after a refusal.
+     * @param bool                      $examined  Whether the antivirus has examined the file already.
+     * @param mixed                     $sender    The key of who sends the file, for the journal ; null when nobody is known.
      *
      * @return MediaEntry What is read of the file to keep.
      *
      * @throws MediaRejectedException When the file breaks a rule of its catalogue.
      * @throws FileException          When the file does not exist or cannot be read.
      */
-    private function inspect( Catalogue $rules , string $file , array $names , array $mimeTypes = [] , mixed $closedIn = null , ?Closure $reusable = null , ?string &$converted = null ) :MediaEntry
+    private function inspect( Catalogue $rules , string $file , array $names , array $mimeTypes = [] , mixed $closedIn = null , ?Closure $reusable = null , ?string &$converted = null , bool $examined = false , mixed $sender = null ) :MediaEntry
     {
         assertFile( $file ) ;
 
@@ -715,6 +734,13 @@ final class MediaRecorder
         }
 
         $dimensions = $this->dimensions( $rules , $file , $mimeType ) ;
+
+        if ( !$examined )
+        {
+            $name = array_find( $names , static fn( mixed $name ) :bool => is_string( $name ) && $name !== '' ) ;
+
+            $this->examiner?->examine( $rules->key , $file , is_string( $name ) ? $name : null , is_string( $sender ) ? $sender : null ) ;
+        }
 
         if ( $conversion !== null )
         {
