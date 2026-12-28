@@ -55,6 +55,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-28 — A media someone else erases, or throws away, while its record is removed is no longer counted among those that
+  left with it (`MediaReleaser::release()`) : `command:medias:properties destroy`, its trace in the audit and
+  `command:medias:doctor` told one too many. A media thrown away meanwhile keeps the day and the person written on it.
 - 2026-12-28 — A media thrown away while its record is written (`MediaDocumentsController`, `MediaPropertyWriteTrait`) is refused
   with its `reason` and its `property`, as when it is refused before the write : the answer had its sentence alone. The rest of
   the record is written, as before. An application that overrides `fail()` in such a controller calls `parent::fail()`.

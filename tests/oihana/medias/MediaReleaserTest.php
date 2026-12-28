@@ -300,9 +300,57 @@ final class MediaReleaserTest extends TestCase
         $medias->expects( $this->exactly( 2 ) )->method( 'get' )->willReturnOnConsecutiveCalls( (object) $this->medias->records[ 0 ] , null ) ;
         $medias->expects( $this->never() )->method( 'update' ) ;
 
-        $this->releaser( $medias )->release( $removed ) ;
-
+        $this->assertSame( [] , $this->releaser( $medias )->release( $removed ) , 'it did not leave with its resource' ) ;
         $this->assertCount( 0 , $this->logged ) ;
+    }
+
+    /**
+     * Someone else erases the media as it is written : the base finds no record to change.
+     */
+    public function testAMediaErasedWhileItIsWrittenDidNotLeave() :void
+    {
+        $this->attacher->attach( $this->visits , '12' , 'photos' , '1' , own : true ) ;
+        $this->attacher->attach( $this->visits , '12' , 'photos' , '2' , own : true ) ;
+
+        $medias = $this->createStubForIntersectionOfInterfaces( [ GetModel::class , UpdateModel::class ] ) ;
+
+        $medias->method( 'get'    )->willReturnCallback( fn( array $init = [] ) :?object => $this->medias->get( $init ) ) ;
+        $medias->method( 'update' )->willReturnCallback( fn( array $init = [] ) :mixed => ( $init[ Arango::VALUE ] ?? null ) === '1' ? null : $this->medias->update( $init ) ) ;
+
+        $this->assertSame( [ 2 => MediaOnRemove::TRASH ] , $this->releaser( $medias )->release( $this->attacher->detachResource( $this->visits , '12' ) ) ) ;
+        $this->assertCount( 0 , $this->logged ) ;
+    }
+
+    /**
+     * Someone else throws two media away between what is told of them and their leaving : the one that goes to the trash keeps
+     * its day and its author, the one to erase is erased all the same.
+     */
+    public function testAMediaThrownAwayMeanwhileKeepsItsDayAndItsAuthor() :void
+    {
+        $this->attacher->attach( $this->visits , '12' , 'photos' , '1' , own : true ) ;
+        $this->attacher->attach( $this->visits , '12' , 'papers' , '2' , own : true ) ;
+
+        $removed = $this->attacher->detachResource( $this->visits , '12' ) ;
+        $medias  = $this->createStubForIntersectionOfInterfaces( [ GetModel::class , UpdateModel::class ] ) ;
+        $reads   = 0 ;
+
+        $medias->method( 'update' )->willReturnCallback( fn( array $init = [] ) :mixed => $this->medias->update( $init ) ) ;
+        $medias->method( 'get'    )->willReturnCallback( function( array $init = [] ) use ( &$reads ) :?object
+        {
+            if ( ++$reads === 3 )
+            {
+                foreach ( [ 0 , 1 ] as $index )
+                {
+                    $this->medias->records[ $index ] = [ ...$this->medias->records[ $index ] , MediaProp::TRASHED => '2027-01-02T10:00:00Z' , MediaProp::TRASHED_BY => 'u7' ] ;
+                }
+            }
+
+            return $this->medias->get( $init ) ;
+        }) ;
+
+        $this->assertSame( [ 2 => MediaOnRemove::PURGE ] , $this->releaser( $medias )->release( $removed , 'u42' ) ) ;
+        $this->assertSame( [ '2027-01-02T10:00:00Z' , 'u7' ] , [ $this->record( '1' , MediaProp::TRASHED ) , $this->record( '1' , MediaProp::TRASHED_BY ) ] ) ;
+        $this->assertNull( $this->record( '2' , Schema::_KEY ) ) ;
     }
 
     /**

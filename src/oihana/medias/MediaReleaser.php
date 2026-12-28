@@ -180,9 +180,7 @@ final readonly class MediaReleaser
 
         foreach ( $rules as $media => $rule )
         {
-            $record = $this->read( (string) $media ) ;
-
-            if ( $record === null || ( $rule === MediaOnRemove::TRASH && ( $record->{ MediaProp::TRASHED } ?? null ) !== null ) )
+            if ( $this->leaving( (string) $media , $rule ) === null )
             {
                 unset( $rules[ $media ] ) ;
             }
@@ -193,6 +191,9 @@ final readonly class MediaReleaser
 
     /**
      * Lets go the media of links removed.
+     *
+     * Someone else may erase one of them, or throw it away, at the same time : it is not one of those that left, and what they
+     * wrote on it stays.
      *
      * @param list<object> $links   The links removed, with the fields of {@see MediaAttacher::FIELDS}.
      * @param string|null  $account The key of the user who removed them, written on a media that goes to the trash ; null when
@@ -220,9 +221,10 @@ final readonly class MediaReleaser
         {
             try
             {
-                $this->leave( (string) $media , $rule , $account ) ;
-
-                $released[ $media ] = $rule ;
+                if ( $this->leave( (string) $media , $rule , $account ) )
+                {
+                    $released[ $media ] = $rule ;
+                }
             }
             catch ( Throwable $exception )
             {
@@ -236,30 +238,42 @@ final readonly class MediaReleaser
     /**
      * Sends a media to the trash, or erases it.
      *
+     * @return bool Whether it left ; false when it was already gone ({@see leaving()}).
+     *
      * @throws BindException
      * @throws DateInvalidTimeZoneException
      * @throws DateMalformedStringException
      * @throws StorageException When its file cannot be erased.
      */
-    private function leave( string $media , string $rule , ?string $account ) :void
+    private function leave( string $media , string $rule , ?string $account ) :bool
     {
-        $record = $this->read( $media ) ;
+        $record = $this->leaving( $media , $rule ) ;
 
         if ( $record === null )
         {
-            return ;
+            return false ;
         }
 
         if ( $rule === MediaOnRemove::PURGE )
         {
             $this->purger->purge( $record ) ;
-            return ;
+            return true ;
         }
 
         $catalogue = $record->{ MediaProp::CATALOGUE } ?? null ;
         $rules     = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;
 
-        $this->medias->update( [ Arango::DOC => mediaTrashFields( now() , $account , $rules ) , Arango::VALUE => $media ] ) ;
+        return $this->medias->update( [ Arango::DOC => mediaTrashFields( now() , $account , $rules ) , Arango::VALUE => $media ] ) !== null ;
+    }
+
+    /**
+     * Reads the record of a media that is to leave ; null when it is gone, or already in the trash and would go there.
+     */
+    private function leaving( string $media , string $rule ) :?object
+    {
+        $record = $this->read( $media ) ;
+
+        return $rule === MediaOnRemove::TRASH && ( $record->{ MediaProp::TRASHED } ?? null ) !== null ? null : $record ;
     }
 
     /**
