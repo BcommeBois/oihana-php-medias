@@ -153,7 +153,7 @@ Every file goes through `MediaRecorder`, wherever it comes from. The checks are 
 
 1. the catalogue exists ;
 2. the file is not empty, and does not exceed the weight allowed ;
-3. its type, **read in its content** and not in its name, is accepted ;
+3. its type, **read in its content** and not in its name, is accepted. A SVG that starts with a comment or an empty line is recognized ;
 4. a SVG holds neither code nor anything loaded from elsewhere ;
 5. an image does not have too many pixels ;
 6. when the catalogue keeps it in another type, the image is converted : what follows is about the new file ;

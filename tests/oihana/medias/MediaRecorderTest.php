@@ -321,15 +321,42 @@ final class MediaRecorderTest extends TestCase
     }
 
     /**
+     * @return array<string, array{string}>
+     */
+    public static function whatComesFirst() :array
+    {
+        return
+        [
+            'a comment'             => [ "<!-- Logo -->\n"             ] ,
+            'a mark, and a comment' => [ "\xEF\xBB\xBF<!-- Logo -->\n" ] ,
+            'an empty line'         => [ "\n"                          ] ,
+        ] ;
+    }
+
+    /**
+     * A drawing program writes what it wants before the drawing : it enters all the same, as a SVG.
+     */
+    #[DataProvider( 'whatComesFirst' )]
+    public function testAnSvgEntersWhateverComesFirst( string $first ) :void
+    {
+        $svg = $this->file( $first . '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><path d="M0 0h9v9z"/></svg>' , 'logo.svg' ) ;
+
+        $this->recorder()->record( 'datasheets' , $svg , MediaProvenance::UPLOADED ) ;
+
+        $this->assertSame( [ 'image/svg+xml' , 10 ] , [ $this->model->records[ 0 ][ Schema::ENCODING_FORMAT ] , $this->model->records[ 0 ][ Schema::WIDTH ] ] ) ;
+    }
+
+    /**
      * @return array<string, array{0: string, 1: list<string>}>
      */
     public static function unsafeDrawings() :array
     {
         return
         [
-            'a script'                 => [ '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'                                        , [ SvgThreat::SCRIPT ] ] ,
-            'an event and a picture'   => [ '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><image href="https://example.org/a.png"/></svg>'        , [ SvgThreat::EVENT , SvgThreat::EXTERNAL_REFERENCE ] ] ,
-            'a drawing cut in the way' => [ '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/>'                    , [ SvgThreat::UNREADABLE ] ] ,
+            'a script'                  => [ '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'                                   , [ SvgThreat::SCRIPT ] ] ,
+            'an event and a picture'    => [ '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><image href="https://example.org/a.png"/></svg>' , [ SvgThreat::EVENT , SvgThreat::EXTERNAL_REFERENCE ] ] ,
+            'a script, after a comment' => [ "<!-- Logo -->\n" . '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'               , [ SvgThreat::SCRIPT ] ] ,
+            'a drawing cut in the way'  => [ '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/>'             , [ SvgThreat::UNREADABLE ] ] ,
         ] ;
     }
 

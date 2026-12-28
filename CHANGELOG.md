@@ -85,6 +85,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-28 — A SVG that starts with a comment, an empty line or spaces is taken as a SVG (`mediaMimeType()`). It was refused as
+  a type the catalogue does not take, or entered as a text, without the check of what a SVG holds. An unsafe one is now
+  refused for what it is : `unsafeSvg`. A catalogue of texts still takes it as a text. `oihana/php-files` recognizes it, with
+  `getSvgMimeType()`.
 - 2026-12-28 — A media someone else erases, or throws away, while its record is removed is no longer counted among those that
   left with it (`MediaReleaser::release()`) : `command:medias:properties destroy`, its trace in the audit and
   `command:medias:doctor` told one too many. A media thrown away meanwhile keeps the day and the person written on it.

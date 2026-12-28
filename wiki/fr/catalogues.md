@@ -153,7 +153,7 @@ Tout fichier passe par `MediaRecorder`, quelle que soit son origine. Les contrô
 
 1. le catalogue existe ;
 2. le fichier n'est pas vide, et ne dépasse pas le poids permis ;
-3. son type, **lu dans son contenu** et non dans son nom, est accepté ;
+3. son type, **lu dans son contenu** et non dans son nom, est accepté. Un SVG qui commence par un commentaire ou une ligne vide est bien reconnu ;
 4. un SVG ne contient ni code ni élément chargé d'ailleurs ;
 5. une image n'a pas trop de pixels ;
 6. si le catalogue la garde dans un autre type, l'image est convertie : la suite porte sur le nouveau fichier ;

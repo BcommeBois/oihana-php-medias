@@ -149,6 +149,26 @@ final class MediaDepositExaminerTest extends TestCase
         $this->assertSame( [ [ 'depositRefused' , 'unsafeSvg' ] ] , $this->journal( 'additionalType' , 'reason' ) ) ;
     }
 
+    /**
+     * What a drawing program writes before the drawing changes nothing : the link takes the SVG, and it enters as one.
+     */
+    public function testAnSvgThatStartsWithACommentEnters() :void
+    {
+        $this->catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/svg+xml' ] , 1048576 , security : new MediaSecurity( deposit : true ) ) ] ) ;
+
+        $file = $this->files . '/plan.svg' ;
+
+        file_put_contents( $file , "<!-- Plan -->\n" . '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h9v9z"/></svg>' ) ;
+
+        $deposit = $this->send( $file , 'plan.svg' ) ;
+
+        $this->assertSame( 'image/svg+xml' , $deposit->encodingFormat ) ;
+
+        $this->examiner()->examine( $deposit ) ;
+
+        $this->assertSame( [ 'image/svg+xml' ] , array_column( $this->library->records , 'encodingFormat' ) ) ;
+    }
+
     public function testAFileNothingLooksIntoIsHeld() :void
     {
         $this->scanner->says = new MediaScan( 'unexamined' , 'Heuristics.Encrypted.Zip' ) ;

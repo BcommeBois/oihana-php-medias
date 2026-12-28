@@ -40,7 +40,9 @@ final class MediaMimeTypeTest extends TestCase
      */
     public static function files() :array
     {
+        $drawn = "<!-- Logo -->\n" . '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' ;
         $texts = [ 'text/plain' , 'text/markdown' ] ;
+        $both  = [ 'image/svg+xml' , ...$texts ] ;
 
         return
         [
@@ -51,6 +53,13 @@ final class MediaMimeTypeTest extends TestCase
             'a type the property does not take'    => [ 'Oak and pine.' , $texts                , [ 'README.md' ]             , [ 'text/plain' ] , 'text/plain'      ] ,
             'the name never makes a PDF'           => [ 'Oak and pine.' , [ 'application/pdf' ] , [ 'plan.pdf' ]              , []               , 'text/plain'      ] ,
             'nor hides one'                        => [ "%PDF-1.4\n"    , $texts                , [ 'README.md' ]             , []               , 'application/pdf' ] ,
+            'a SVG that starts with a comment'     => [ $drawn          , [ 'image/svg+xml' ]   , [ 'logo.svg' ]              , []               , 'image/svg+xml'   ] ,
+            'its name does not count'              => [ $drawn          , $both                 , [ 'logo.md' ]               , []               , 'image/svg+xml'   ] ,
+            'a catalogue of texts keeps the text'  => [ $drawn          , $texts                , [ 'logo.svg' ]              , []               , 'text/plain'      ] ,
+            'and still listens to the name'        => [ $drawn          , $texts                , [ 'logo.md' ]               , []               , 'text/markdown'   ] ,
+            'a property without SVG'               => [ $drawn          , $both                 , [ 'logo.svg' ]              , [ 'text/plain' ] , 'text/plain'      ] ,
+            'a Markdown that shows a SVG'          => [ "# Logo\n$drawn" , $both                 , [ 'README.md' ]             , []               , 'text/markdown'   ] ,
+            'a page is never a SVG'                => [ "<html>$drawn"  , $both                 , [ 'logo.svg' ]              , []               , 'text/html'       ] ,
         ] ;
     }
 
