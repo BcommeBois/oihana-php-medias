@@ -44,6 +44,25 @@ final class MediaAdmissionConditionTest extends TestCase
         $this->assertSame( [ 'admitted' => [ [ 'posters' , 'image/gif' ] ] ] , $binds ) ;
     }
 
+    /**
+     * The count tells a media without a type under an empty text ; its record holds nothing at all : the list must find it too.
+     */
+    public function testAMediaWithoutATypeIsFoundWhateverItsRecordHolds() :void
+    {
+        foreach ( [ false , true ] as $admitted )
+        {
+            $binds = [] ;
+
+            mediaAdmissionCondition( [ 'posters' => [ '' => 1 , 'image/gif' => 3 ] , 'sheets' => [ 'text/plain' => 2 ] ] , $binds , $admitted , 'formats' ) ;
+
+            $this->assertSame
+            (
+                [ 'formats' => [ [ 'posters' , '' ] , [ 'posters' , null ] , [ 'posters' , 'image/gif' ] , [ 'sheets' , 'text/plain' ] ] ] ,
+                $binds
+            ) ;
+        }
+    }
+
     public function testWithoutATypeNoLongerTakenTheListIsEmpty() :void
     {
         $binds = [ 'other' => 1 ] ;

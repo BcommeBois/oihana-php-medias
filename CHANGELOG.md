@@ -85,6 +85,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-28 — `GET /medias?admitted=false` lists a media whose record holds no type, or no name of its site
+  (`mediaAdmissionCondition()`). It was counted among those the catalogue no longer takes, and listed among those it takes. The
+  way in always writes a type : only a record written by hand is concerned.
 - 2026-12-28 — An import cut on the way leaves its trace in the audit. It was written at the end alone : an import whose base went
   away, or whose command was killed, let media enter without a word. `move` of the storages, `trash` and `destroy` of the
   catalogues and `destroy` of the properties had the same defect.

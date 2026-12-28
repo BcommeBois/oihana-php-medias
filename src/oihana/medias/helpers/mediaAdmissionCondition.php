@@ -28,6 +28,16 @@ use function oihana\core\strings\key ;
  * // [doc.catalogue, (doc.nature == 'embedded' ? doc.source.name : doc.encodingFormat)] NOT IN @admitted
  * ```
  *
+ * A media without a type, or without the name of its site, is counted under an empty text : its record holds an empty text, or
+ * nothing at all. The two are looked for.
+ *
+ * ```php
+ * $binds = [] ;
+ *
+ * mediaAdmissionCondition( [ 'posters' => [ '' => 1 ] ] , $binds , false , 'unadmitted' ) ;
+ * // $binds : [ 'unadmitted' => [ [ 'posters' , '' ] , [ 'posters' , null ] ] ]
+ * ```
+ *
  * Without a type no longer taken, the list is empty : no media is kept out of the taken ones, every one out of the
  * others.
  *
@@ -51,6 +61,11 @@ function mediaAdmissionCondition( array $unadmitted , array &$binds , bool $admi
         foreach ( array_keys( $formats ) as $format )
         {
             $pairs[] = [ (string) $catalogue , (string) $format ] ;
+
+            if ( $format === Char::EMPTY )
+            {
+                $pairs[] = [ (string) $catalogue , null ] ;
+            }
         }
     }
 
