@@ -85,6 +85,22 @@ final class MediaRelationTraitTest extends TestCase
         $this->assertSame( [ 'other' => 1 , MediaRelation::BIND => [ 'posters' ] ] , $init[ Arango::BINDS ] ) ;
     }
 
+    /**
+     * 🔑 The base refuses a value the query never names : a record without a field of its own is read without it.
+     */
+    public function testWithoutAFieldNoCatalogueIsBound() :void
+    {
+        $init = [ Arango::BINDS => [ 'other' => 1 ] ] ;
+
+        $this->before( $this->controller( [ 'catalogue.posters' ] , fields : [] ) , $init ) ;
+
+        $this->assertSame( [ 'other' => 1 ] , $init[ Arango::BINDS ] ) ;
+
+        $this->before( $this->controller( [ 'catalogue.posters' ] , fields : [] , short : [ 'cover' ] ) , $init ) ;
+
+        $this->assertSame( [ 'other' => 1 , MediaRelation::BIND => [ 'posters' ] ] , $init[ Arango::BINDS ] , 'a short one is a field too' ) ;
+    }
+
     public function testABindAlreadyThereIsKept() :void
     {
         $init = [ Arango::BINDS => [ MediaRelation::BIND => [ 'secrets' ] ] ] ;

@@ -28,7 +28,8 @@ use function oihana\medias\helpers\mediaThumbnails ;
 
 /**
  * Gives the records another record holds the media of one of their properties, once that record is read : the icon of each
- * role of a person, and that of each policy of these roles.
+ * role of a person, and that of each policy of these roles. The record itself may be one of them ({@see MediaRelation::ITSELF}) :
+ * the logo of a shop.
  *
  * The model of the record is not touched, and neither is its query : what reads a person to check his rights reads no media.
  * Only what is about to be shown is completed.
@@ -39,6 +40,10 @@ use function oihana\medias\helpers\mediaThumbnails ;
  * $reader->show( $user , [ 'roles' => $roles , 'roles.policies' => $policies ] , 'icon' , 'u42' ) ;
  *
  * // { "roles" : [ { "_key" : "7" , "icon" : { "_key" : "42" , "encodingFormat" : "…" , "contentUrl" : "…" } , "policies" : […] } ] }
+ * ```
+ *
+ * ```php
+ * $reader->show( $shops , [ MediaRelation::ITSELF => $logos ] , 'logo' , 'u42' ) ; // of one shop, or of each shop of a list
  * ```
  *
  * - Each model is read once, whatever the number of records and of places : it holds the property as a relation
@@ -84,7 +89,8 @@ final readonly class MediaHeldReader
      *
      * @param mixed                    $result   A record, a list of records, or anything else, left as it is (by reference).
      * @param array<string, ListModel> $models   The model of the records held, by the path that leads to them : `roles`,
-     *                                           `roles.policies` — through an object or a list of them.
+     *                                           `roles.policies` — through an object or a list of them ;
+     *                                           {@see MediaRelation::ITSELF} for the record itself.
      * @param string                   $property The property that holds one media, in each of these models.
      * @param mixed                    $userId   The identifier of the person who reads, as the request holds it.
      *
@@ -96,7 +102,7 @@ final readonly class MediaHeldReader
 
         foreach ( $models as $path => $model )
         {
-            $this->walk( $result , explode( Char::DOT , $path ) , static function( string $key ) use ( &$keys , $model ) :void
+            $this->walk( $result , self::names( $path ) , static function( string $key ) use ( &$keys , $model ) :void
             {
                 $keys[ spl_object_id( $model ) ][ $key ] = $key ;
             }) ;
@@ -113,7 +119,7 @@ final readonly class MediaHeldReader
         {
             $found = $medias[ spl_object_id( $model ) ] ?? [] ;
 
-            $this->walk( $result , explode( Char::DOT , $path ) , static function( string $key , array|object &$record ) use ( $found , $property ) :void
+            $this->walk( $result , self::names( $path ) , static function( string $key , array|object &$record ) use ( $found , $property ) :void
             {
                 if ( is_object( $record ) )
                 {
@@ -125,6 +131,18 @@ final readonly class MediaHeldReader
                 }
             }) ;
         }
+    }
+
+    /**
+     * The names a path follows ; none for the one of the record itself.
+     *
+     * @param string $path The path.
+     *
+     * @return list<string>
+     */
+    private static function names( string $path ) :array
+    {
+        return $path === MediaRelation::ITSELF ? [] : explode( Char::DOT , $path ) ;
     }
 
     /**

@@ -50,8 +50,8 @@ class MediaRelation
 
     /**
      * The option of the media of the records a record holds, read once it is : the model of these records, by path, under the
-     * property that holds one media — `[ 'icon' => [ 'roles' => 'model:roles' ] ]`. Optional
-     * ({@see \oihana\medias\controllers\traits\MediaHeldTrait}).
+     * property that holds one media — `[ 'icon' => [ 'roles' => 'model:roles' ] ]`. {@see self::ITSELF} is the path of the
+     * record itself. Optional ({@see \oihana\medias\controllers\traits\MediaHeldTrait}).
      */
     public const string HELD = 'mediaRelationHeld' ;
 
@@ -60,6 +60,12 @@ class MediaRelation
      * in the container.
      */
     public const string HELD_READER = 'mediaHeldReader' ;
+
+    /**
+     * The path of the record itself, in {@see self::HELD} : its own media are read apart too, once it is — its model then
+     * names no relation of a media.
+     */
+    public const string ITSELF = '.' ;
 
     /**
      * The option of the object the capabilities of the catalogues are given on — the path of the media library,

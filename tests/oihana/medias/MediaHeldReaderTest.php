@@ -204,6 +204,43 @@ final class MediaHeldReaderTest extends TestCase
         $this->assertNull( $record[ 'service' ][ 'team' ][ 'icon' ] ) ;
     }
 
+    /**
+     * 🔑 The record itself is one of those read, alone or in a list.
+     */
+    public function testTheRecordItselfReceivesItsIcon() :void
+    {
+        $team  = (object) [ '_key' => '7' , 'badges' => [ (object) [ '_key' => '21' ] ] ] ;
+        $teams = [ (object) [ '_key' => '7' ] , [ '_key' => '8' ] , (object) [ '_key' => '9' ] , (object) [ 'name' => 'without a key' ] ] ;
+
+        $this->reader()->show( $team , [ MediaRelation::ITSELF => $this->teams , 'badges' => $this->badges ] , 'icon' , 'u42' ) ;
+        $this->reader()->show( $teams , [ MediaRelation::ITSELF => $this->teams ] , 'icon' , 'u42' ) ;
+
+        $this->assertSame( '42' , $team->icon[ '_key' ] ) ;
+        $this->assertSame( '45' , $team->badges[ 0 ]->icon[ '_key' ] , 'with those it holds' ) ;
+        $this->assertSame( '42' , $teams[ 0 ]->icon[ '_key' ] ) ;
+        $this->assertSame( [ '_key' => '8' , 'icon' => null ] , $teams[ 1 ] , 'it has none' ) ;
+        $this->assertNull( $teams[ 2 ]->icon , 'its catalogue is not read by the person' ) ;
+        $this->assertObjectNotHasProperty( 'icon' , $teams[ 3 ] ) ;
+        $this->assertCount( 2 , $this->teams->calls , 'one query for the list' ) ;
+    }
+
+    /**
+     * What a controller shows is not always a record : a count, or a document that does not exist.
+     */
+    public function testWhatIsNoRecordIsLeftAsItIs() :void
+    {
+        foreach ( [ null , 3 , true , 'teams' , [] ] as $result )
+        {
+            $before = $result ;
+
+            $this->reader()->show( $result , [ MediaRelation::ITSELF => $this->teams ] , 'icon' , 'u42' ) ;
+
+            $this->assertSame( $before , $result ) ;
+        }
+
+        $this->assertSame( [] , $this->teams->calls ) ;
+    }
+
     public function testARecordOfItsClassReceivesItsIcon() :void
     {
         $person = (object) [ 'teams' => [ new Role( [ '_key' => '7' , 'name' => 'editor' ] ) ] ] ;

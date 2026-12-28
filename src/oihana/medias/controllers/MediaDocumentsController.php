@@ -46,8 +46,9 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
  *
  * Without {@see MediaRelation::RESOURCE}, it is the generic {@see DocumentsController} : a controller with rules of its own
  * extends it, and its definition says whether its documents have media. {@see MediaRelation::HELD} works with or without it :
- * the media of the records a document holds ({@see MediaHeldTrait}). So does {@see MediaRelation::PORTRAITS} : the documents are
- * persons, or records linked to a person, shown with their photo ({@see MediaPortraitTrait}).
+ * the media of the records a document holds, or of the document itself, read apart ({@see MediaHeldTrait}) — a media written
+ * with the document is then named there, and not in {@see MediaRelation::FIELDS}. So does {@see MediaRelation::PORTRAITS} :
+ * the documents are persons, or records linked to a person, shown with their photo ({@see MediaPortraitTrait}).
  *
  * @author  Marc Alcaraz
  * @package oihana\medias\controllers

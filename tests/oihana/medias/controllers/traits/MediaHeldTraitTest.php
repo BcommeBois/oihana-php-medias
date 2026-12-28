@@ -38,7 +38,7 @@ final class MediaHeldTraitTest extends TestCase
      * @param array<string, mixed> $init
      * @param array<string, mixed> $entries
      */
-    private function shown( array $init , ?Request $request , array $entries = [] ) :object
+    private function shown( array $init , ?Request $request , array $entries = [] , string $key = '1' ) :object
     {
         $host = new class( new Container( $entries ) , $init )
         {
@@ -58,7 +58,7 @@ final class MediaHeldTraitTest extends TestCase
             }
         } ;
 
-        $record = (object) [ 'roles' => [ (object) [ '_key' => '7' , 'policies' => [ (object) [ '_key' => '21' ] ] ] ] ] ;
+        $record = (object) [ '_key' => $key , 'roles' => [ (object) [ '_key' => '7' , 'policies' => [ (object) [ '_key' => '21' ] ] ] ] ] ;
 
         $host->show( $request , $record ) ;
 
@@ -84,6 +84,20 @@ final class MediaHeldTraitTest extends TestCase
 
         $this->assertEquals( self::heldShown( '42' ) , $record->roles[ 0 ]->icon ) ;
         $this->assertEquals( self::heldShown( '45' ) , $record->roles[ 0 ]->policies[ 0 ]->icon ) ;
+    }
+
+    public function testTheRecordItselfReceivesItsIcon() :void
+    {
+        $record = $this->shown
+        (
+            [ MediaRelation::HELD => [ 'icon' => [ MediaRelation::ITSELF => 'models:roles' ] ] , MediaRelation::HELD_READER => $this->heldReader() ] ,
+            self::request() ,
+            [ 'models:roles' => $this->heldRoles() ] ,
+            '7'
+        ) ;
+
+        $this->assertEquals( self::heldShown( '42' ) , $record->icon ) ;
+        $this->assertObjectNotHasProperty( 'icon' , $record->roles[ 0 ] , 'those it holds are not named' ) ;
     }
 
     /**

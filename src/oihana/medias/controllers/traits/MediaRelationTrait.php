@@ -135,6 +135,9 @@ trait MediaRelationTrait
      * Binds {@see MediaRelation::BIND} to the catalogues the caller reads ({@see mediaRelationCatalogues()}) and to those
      * everybody reads here ({@see MediaRelation::OPEN}), in the init array of a query — unless it is already bound.
      *
+     * Without a field that holds media, nothing is bound : the query names no catalogue, and the base refuses a value that is
+     * not used. The media of such records are read apart ({@see MediaHeldTrait}).
+     *
      * @param Request|null         $request The current request.
      * @param array<string, mixed> $init    The init array forwarded to the model (by reference).
      *
@@ -144,6 +147,11 @@ trait MediaRelationTrait
      */
     protected function bindMediaRelations( ?Request $request , array &$init ) :void
     {
+        if ( $this->mediaRelationFields === [] && $this->mediaRelationShort === [] )
+        {
+            return ;
+        }
+
         $binds = is_array( $init[ Arango::BINDS ] ?? null ) ? $init[ Arango::BINDS ] : [] ;
 
         if ( !array_key_exists( MediaRelation::BIND , $binds ) )

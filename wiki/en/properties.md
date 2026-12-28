@@ -80,6 +80,25 @@ AQL::FIELDS => mediaPropertyField( $fields , 'logo' , false ) ,
 
 A record only shows the media its reader may read. For the others, the field is empty, without an error.
 
+### Reading the media apart
+
+The model of the shops may serve many other purposes : computations, imports, commands. To keep it from reading the logos, declare the relation in a **second model**, on the same collection, that knows the logos only. The controller reads the shops first, then their logos :
+
+```php
+new MediaDocumentsController( $container ,
+[
+    // …
+    MediaRelation::HELD        => [ 'logo' => [ MediaRelation::ITSELF => 'model:shops:logos' ] ] ,
+    MediaRelation::HELD_READER => MediaHeldReader::class ,
+]) ;
+```
+
+- A list of fifty shops asks for one more reading by property, not fifty.
+- The logo has its short form : its key, its type, its addresses and its copies.
+- When the reading of the logos fails, the shops are served all the same, without a logo, and the error is written in the log.
+- `MediaRelation::ITSELF` is the record itself. A path, such as `owner`, is a record it holds.
+- A field read this way does not go in `MediaRelation::FIELDS`. It is written as the others are.
+
 `MediaAttachmentsController` also gives routes of their own, `/shops/12/medias`, to add a photo to a gallery, move it or take it out. In the code, `MediaAttacher` does the same :
 
 ```php

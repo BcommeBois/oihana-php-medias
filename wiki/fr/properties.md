@@ -80,6 +80,25 @@ AQL::FIELDS => mediaPropertyField( $fields , 'logo' , false ) ,
 
 Une fiche ne montre que les médias que son lecteur a le droit de lire. Pour les autres, le champ est vide, sans erreur.
 
+### Lire les médias à part
+
+Le modèle des magasins sert peut-être à beaucoup d'autres choses : des calculs, des imports, des commandes. Pour ne pas lui ajouter la lecture des logos, déclarez la relation dans un **second modèle**, sur la même collection, qui ne connaît que les logos. Le contrôleur lit d'abord les magasins, puis leurs logos :
+
+```php
+new MediaDocumentsController( $container ,
+[
+    // …
+    MediaRelation::HELD        => [ 'logo' => [ MediaRelation::ITSELF => 'model:shops:logos' ] ] ,
+    MediaRelation::HELD_READER => MediaHeldReader::class ,
+]) ;
+```
+
+- Une liste de cinquante magasins demande une seule lecture de plus par propriété, et non cinquante.
+- Le logo a sa forme courte : sa clé, son type, ses adresses et ses copies.
+- Si la lecture des logos échoue, les magasins sont servis quand même, sans logo, et l'erreur est écrite dans le journal.
+- `MediaRelation::ITSELF` désigne la fiche elle-même. Un chemin, comme `owner`, désigne une fiche qu'elle contient.
+- Un champ lu de cette façon ne se met pas dans `MediaRelation::FIELDS`. Il s'écrit comme les autres.
+
 `MediaAttachmentsController` donne aussi des routes à part, `/shops/12/medias`, pour ajouter une photo à une galerie, la déplacer ou la retirer. Dans le code, `MediaAttacher` fait la même chose :
 
 ```php

@@ -19,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
   - The routes of the catalogues and of the shares serve `conversions`, always a list ; `command:medias:catalogues` writes it
     (`--convert image/png=image/webp:lossless`).
   - An import run again knows an image it converted.
+- 2026-12-28 — The media of a record may be read apart from it, as those of the records it holds : the path `MediaRelation::ITSELF`
+  of `MediaRelation::HELD` is the record itself. A list of shops shows their logos with one more reading, and the model of the
+  shops names no relation of a media.
 - 2026-12-27 — The media library, until then a part of `oihana/php-api` (`oihana\api\medias`), as a library of its own :
   - `oihana\medias` : the catalogues and their rights, the storages, the way in and the way out of a file, the copies of an
     image, the folders, the trash, the shares, the public links and the file drops, the media of a record and their

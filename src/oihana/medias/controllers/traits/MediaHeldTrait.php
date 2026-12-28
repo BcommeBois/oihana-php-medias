@@ -30,6 +30,13 @@ use function oihana\core\container\resolveDependency ;
  * ]) ;
  * ```
  *
+ * The record itself may be read this way, under the path {@see MediaRelation::ITSELF} : a shop shows its logo, and its model
+ * names no relation of a media. What reads this model for something else pays nothing for it.
+ *
+ * ```php
+ * MediaRelation::HELD => [ 'logo' => [ MediaRelation::ITSELF => 'model:shops:logos' ] ] ,
+ * ```
+ *
  * Without {@see MediaRelation::HELD}, nothing is read and nothing changes.
  *
  * @author  Marc Alcaraz
