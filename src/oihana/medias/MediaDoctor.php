@@ -268,7 +268,7 @@ final class MediaDoctor
 
         foreach ( $this->catalogues->values() as $catalogue )
         {
-            $unknown = $this->types->unknown( $catalogue->mimeTypes ) ;
+            $unknown = $this->types->unknown( $catalogue->received() ) ;
 
             if ( $unknown !== [] )
             {

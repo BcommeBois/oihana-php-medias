@@ -49,7 +49,6 @@ use function oihana\core\strings\betweenParentheses ;
 use function oihana\core\strings\key ;
 use function oihana\files\assertFile ;
 use function oihana\files\fileChecksum ;
-use function oihana\files\matchesMimeType ;
 use function oihana\medias\helpers\mediaMimeType ;
 
 /**
@@ -536,7 +535,7 @@ final readonly class MediaDeposits
 
         $mimeType = mediaMimeType( $rules , $this->types , $file , [ $name ] ) ;
 
-        if ( !matchesMimeType( $mimeType , $rules->mimeTypes ) || !$this->types->admits( $mimeType ) )
+        if ( !$rules->receives( $mimeType ) || !$this->types->admits( $mimeType ) )
         {
             throw new MediaRejectedException( MediaRejection::TYPE_NOT_ALLOWED , $catalogue , sprintf( 'The link does not take the type "%s".' , $mimeType ) ) ;
         }

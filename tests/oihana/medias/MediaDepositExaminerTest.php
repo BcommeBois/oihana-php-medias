@@ -9,6 +9,7 @@ use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\exceptions\MediaRejectedException ;
 use oihana\medias\exceptions\MediaScannerUnavailableException ;
+use oihana\medias\MediaConversion ;
 use oihana\medias\MediaDepositExaminer ;
 use oihana\medias\MediaDepositsRun ;
 use oihana\medias\MediaScan ;
@@ -89,6 +90,23 @@ final class MediaDepositExaminerTest extends TestCase
         $media = $this->library->records[ 0 ] ?? [] ;
 
         $this->assertSame( [ 'deposited' , null , null ] , [ $media[ 'provenance' ] ?? null , $media[ 'datePublished' ] ?? null , $media[ 'publishedBy' ] ?? null ] ) ;
+    }
+
+    /**
+     * What a link receives waits as it came, and is converted when it enters.
+     */
+    public function testAnImageItsCatalogueConvertsEntersInTheTypeKept() :void
+    {
+        $this->catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/webp' ] , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( deposit : true ) , conversions : [ new MediaConversion( 'image/png' , 'image/webp' , lossless : true ) ] ) ] ) ;
+
+        $deposit = $this->send() ;
+
+        $this->assertSame( 'image/png' , $deposit->encodingFormat ) ;
+        $this->assertSame( 'admitted'  , self::statusOf( $this->examiner()->examine( $deposit ) ) ) ;
+
+        $media = $this->library->records[ 0 ] ?? [] ;
+
+        $this->assertSame( [ 'plan.webp' , 'image/webp' ] , [ $media[ 'name' ] ?? null , $media[ 'encodingFormat' ] ?? null ] ) ;
     }
 
     public function testAClosedFolderClosesWhatEntersIt() :void

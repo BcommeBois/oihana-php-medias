@@ -548,7 +548,7 @@ final class MediaSharesTest extends TestCase
 
         [ $sellers , $paid ] = $shares->present( [ $toSellers , $toPaid ] ) ;
 
-        $this->assertSame( [ '_key' => 'posters' , 'name' => 'posters' , 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , 'color' => '#2E7D32' , 'mimeTypes' => [ 'text/plain' ] , 'maxBytes' => 100 , 'photoData' => [ 'location' => 'ask' ] , 'captures' => [] , 'embeds' => [] , 'autoPublish' => false ] , $sellers[ 'catalogue' ] , 'the position follows the default rule' ) ;
+        $this->assertSame( [ '_key' => 'posters' , 'name' => 'posters' , 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , 'color' => '#2E7D32' , 'mimeTypes' => [ 'text/plain' ] , 'maxBytes' => 100 , 'photoData' => [ 'location' => 'ask' ] , 'captures' => [] , 'conversions' => [] , 'embeds' => [] , 'autoPublish' => false ] , $sellers[ 'catalogue' ] , 'the position follows the default rule' ) ;
         $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] , 'color' => '#F97316' ] , $sellers[ 'recipient' ] ) ;
         $this->assertArrayHasKey( MediaProp::COLOR , MediaShares::END_FIELDS[ 'role' ] , 'asked of the model' ) ;
         $this->assertSame( [ '_key' => 'invoices' ] , $paid[ 'catalogue' ] , 'a catalogue gone : its key only' ) ;
@@ -557,6 +557,10 @@ final class MediaSharesTest extends TestCase
 
         $this->assertSame( [ [ 'additionalType' => 'photo' ] , [ 'additionalType' => 'voice' , 'maxDuration' => 300 ] ] , $shares->present( [ $toSellers ] )[ 0 ][ 'catalogue' ][ 'captures' ] ?? null ) ;
         $this->assertSame( [ YouTube::NAME ] , $shares->present( [ $toSellers ] )[ 0 ][ MediaProp::CATALOGUE ][ MediaCatalogue::EMBEDS ] ?? null , 'whoever sends into it reads its sites' ) ;
+
+        $catalogues->update( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'image/webp' ] , MediaCatalogue::MAX_PIXELS => 1000000 , MediaCatalogue::COPIES => 'none' , MediaCatalogue::CONVERSIONS => [ [ 'from' => 'image/png' , 'to' => 'image/webp' , 'lossless' => true ] ] ] , rules : true ) ;
+
+        $this->assertSame( [ [ 'from' => 'image/png' , 'to' => 'image/webp' , 'lossless' => true ] ] , $shares->present( [ $toSellers ] )[ 0 ][ MediaProp::CATALOGUE ][ MediaCatalogue::CONVERSIONS ] ?? null , 'and what it converts' ) ;
 
         $this->assertSame( [ 'location' => 'drop' ] , $shares->present( [ $toSellers ] )[ 0 ][ 'catalogue' ][ 'photoData' ] ?? null , 'its own rule, and that of the position only' ) ;
     }

@@ -9,6 +9,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Added
 
+- 2026-12-28 — A catalogue may keep an image in another type than the one received : a PNG sent as a logo is kept as a WebP. Its
+  rule `conversions` lists them, each a `MediaConversion` — the type received (`from`), the type kept (`to`), and how :
+  `lossless`, or a `quality`. None by default : a catalogue without it changes nothing.
+  - Every way in converts : a sending, a file received by a link, an import. The record tells the file kept — its type, its
+    weight, its hash, and the extension of its name — ; the file received is not kept.
+  - The types converted may be sent, without being in `mimeTypes` : `Catalogue::received()` and `receives()` tell them, as do the
+    rule of a property and a link that takes files. `Catalogue::conversion()` tells what becomes of a type.
+  - The routes of the catalogues and of the shares serve `conversions`, always a list ; `command:medias:catalogues` writes it
+    (`--convert image/png=image/webp:lossless`).
+  - An import run again knows an image it converted.
 - 2026-12-27 — The media library, until then a part of `oihana/php-api` (`oihana\api\medias`), as a library of its own :
   - `oihana\medias` : the catalogues and their rights, the storages, the way in and the way out of a file, the copies of an
     image, the folders, the trash, the shares, the public links and the file drops, the media of a record and their

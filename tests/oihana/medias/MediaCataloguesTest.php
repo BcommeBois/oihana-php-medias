@@ -984,6 +984,54 @@ final class MediaCataloguesTest extends TestCase
     }
 
     /**
+     * 🔑 A catalogue written before `conversions` reads as one that keeps every file as it comes.
+     */
+    public function testTheConversionsAreWrittenWithHowAndNothingWhenThereIsNone() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , [ ...self::posters() , MediaCatalogue::MIME_TYPES => [ 'image/webp' ] ] ) ;
+
+        $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::CONVERSIONS ] , 'nothing to say, nothing kept' ) ;
+
+        $exported = $catalogues->all() ;
+
+        unset( $this->model->documents[ 'posters' ][ MediaCatalogue::CONVERSIONS ] ) ;
+
+        $this->assertSame( [] , array_filter( $catalogues->import( $exported ) , static fn( string $change ) :bool => $change !== MediaCatalogueChange::UNCHANGED ) ) ;
+
+        $catalogues->update( 'posters' , [ MediaCatalogue::CONVERSIONS => [ [ 'from' => 'image/png' , 'to' => 'image/webp' ] ] ] , true ) ;
+
+        $this->assertSame( [ [ 'from' => 'image/png' , 'to' => 'image/webp' , 'lossless' => false , 'quality' => 80 ] ] , $this->model->documents[ 'posters' ][ MediaCatalogue::CONVERSIONS ] ) ;
+
+        try
+        {
+            $catalogues->update( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'image/jpeg' ] ] , true ) ;
+
+            $this->fail( 'A type kept by a conversion cannot be taken away.' ) ;
+        }
+        catch ( InvalidArgumentException $refusal )
+        {
+            $this->assertStringContainsString( 'a type it does not take' , $refusal->getMessage() ) ;
+        }
+
+        try
+        {
+            $catalogues->update( 'posters' , [ MediaCatalogue::CONVERSIONS => [ [ 'from' => 'image/x-unknown' , 'to' => 'image/webp' ] ] ] , true ) ;
+
+            $this->fail( 'A type the media library does not take cannot be converted.' ) ;
+        }
+        catch ( MediaCatalogueRefusedException $refusal )
+        {
+            $this->assertSame( [ 'image/x-unknown' ] , $refusal->mimeTypes ) ;
+        }
+
+        $catalogues->update( 'posters' , [ MediaCatalogue::CONVERSIONS => [] ] , true ) ;
+
+        $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::CONVERSIONS ] ) ;
+    }
+
+    /**
      * 🔑 A catalogue written before `embeds` reads as one that takes the media of no site.
      */
     public function testTheSitesAreARuleAndNothingIsKeptWhenThereIsNone() :void

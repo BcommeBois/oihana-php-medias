@@ -23,6 +23,7 @@ use oihana\medias\embeds\Vimeo ;
 use oihana\medias\enums\MediaDuplicates ;
 use oihana\medias\exceptions\MediaRejectedException ;
 use oihana\medias\MediaAttacher ;
+use oihana\medias\MediaConversion ;
 use oihana\medias\MediaExporter ;
 use oihana\medias\MediaFolders ;
 use oihana\medias\MediaImport ;
@@ -320,6 +321,55 @@ final class MediaImporterTest extends TestCase
         $this->assertEquals( new MediaImport( 'posters' , true , present : 2 ) , $done ) ;
         $this->assertTrue( $done->isEmpty() ) ;
         $this->assertSame( $before , $this->state() ) ;
+    }
+
+    /**
+     * 🔑 An image the catalogue keeps in another type has another hash there : it is known again all the same.
+     */
+    public function testAnImageTheCatalogueConvertsIsKnownWhenTheImportIsRunAgain() :void
+    {
+        $this->rules = [ 'conversions' => [ new MediaConversion( 'image/png' , 'image/webp' , lossless : true ) ] ] ;
+
+        $image    = self::image() ;
+        $medias   = [ self::told( $image , 'logo.png' , [ 'encodingFormat' => 'image/png' , 'usages' => [ self::usage() ] ] ) , self::told( 'two' , 'Two' ) ] ;
+        $contents = [ $image , 'two' ] ;
+
+        $this->assertSame( [ 2 , 1 , [] ] , [ ( $done = $this->import( $medias , $contents ) )->medias , $done->links , $done->refused ] ) ;
+        $this->assertSame( [ 'logo.webp' , 'image/webp' ] , [ $this->medias->records[ 0 ][ 'name' ] , $this->medias->records[ 0 ][ 'encodingFormat' ] ] ) ;
+        $this->assertFalse( $this->storage->has( hash( 'sha256' , $image ) ) ) ;
+
+        $before = $this->state() ;
+
+        $this->assertEquals( new MediaImport( 'posters' , true , present : 2 ) , $this->import( $medias , $contents ) ) ;
+        $this->assertSame( $before , $this->state() ) ;
+    }
+
+    /**
+     * 🔑 A rule changes what enters, never what is there : an image brought before the conversion was set is still known.
+     */
+    public function testAnImageThereBeforeTheConversionWasSetIsKnownAsItIs() :void
+    {
+        $image    = self::image() ;
+        $medias   = [ self::told( $image , 'logo.png' , [ 'encodingFormat' => 'image/png' ] ) ] ;
+        $contents = [ $image ] ;
+
+        $this->import( $medias , $contents ) ;
+
+        $this->rules = [ 'conversions' => [ new MediaConversion( 'image/png' , 'image/webp' , lossless : true ) ] ] ;
+
+        $this->assertEquals( new MediaImport( 'posters' , true , present : 1 ) , $this->import( $medias , $contents ) ) ;
+        $this->assertSame( [ 'image/png' ] , array_column( $this->medias->records , 'encodingFormat' ) ) ;
+    }
+
+    public function testAnImageThatCannotBeConvertedIsToldAndTheOthersEnter() :void
+    {
+        $this->rules = [ 'conversions' => [ new MediaConversion( 'image/png' , 'image/webp' ) ] ] ;
+
+        $image = self::image( 16384 , 1 ) ;
+        $done  = $this->import( [ self::told( $image , 'Wide' , [ 'encodingFormat' => 'image/png' ] ) , self::told( 'two' , 'Two' ) ] , [ $image , 'two' ] ) ;
+
+        $this->assertSame( [ 'Wide' => 'unreadableImage' ] , self::reasons( $done->refused ) ) ;
+        $this->assertSame( 1 , $done->medias ) ;
     }
 
     public function testAnImportThatStoppedGoesOn() :void

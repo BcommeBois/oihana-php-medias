@@ -471,6 +471,33 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::CAPTURES ] ) ;
     }
 
+    public function testChangeReadsTheImagesKeptInAnotherType() :void
+    {
+        $this->posters() ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--types' => [ 'image/webp' ] , '--convert' => [ 'image/png=image/webp:lossless' , 'image/jpeg=image/webp:90' , 'image/bmp=image/webp' ] ] )->getStatusCode() ) ;
+
+        $expected =
+        [
+            [ 'from' => 'image/png'  , 'to' => 'image/webp' , 'lossless' => true ] ,
+            [ 'from' => 'image/jpeg' , 'to' => 'image/webp' , 'lossless' => false , 'quality' => 90 ] ,
+            [ 'from' => 'image/bmp'  , 'to' => 'image/webp' , 'lossless' => false , 'quality' => 80 ] ,
+        ] ;
+
+        $this->assertSame( $expected , $this->model->documents[ 'posters' ][ MediaCatalogue::CONVERSIONS ] ) ;
+        $this->assertStringContainsString( 'image/webp, image/png → image/webp' , $this->command( [ 'action' => 'list' ] )->getDisplay() ) ;
+
+        foreach ( [ 'image/png' , 'image/png=image/webp:best' , 'image/png=image/webp:0' , 'image/png=image/gif' ] as $value )
+        {
+            $this->assertSame( 1 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--convert' => [ $value ] ] )->getStatusCode() , $value ) ;
+        }
+
+        $this->assertSame( $expected , $this->model->documents[ 'posters' ][ MediaCatalogue::CONVERSIONS ] , 'a value refused changes nothing' ) ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--convert' => [ '' ] ] )->getStatusCode() ) ;
+        $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::CONVERSIONS ] ) ;
+    }
+
     public function testChangeReadsALabelInOneTextAndEmptiesIt() :void
     {
         $this->posters() ;

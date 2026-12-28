@@ -27,6 +27,7 @@ use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaPropertyField ;
 use oihana\medias\MediaAttacher ;
 use oihana\medias\MediaCompanion ;
+use oihana\medias\MediaConversion ;
 use oihana\medias\MediaDoctor ;
 use oihana\medias\MediaFolders ;
 use oihana\medias\MediaHistory ;
@@ -154,6 +155,24 @@ final class MediaDoctorTest extends TestCase
         $this->model->records[ array_key_last( $this->model->records ) ][ Schema::ENCODING_FORMAT ] = ImageMimeType::SVG ;
 
         return $sha256 ;
+    }
+
+    public function testATypeToConvertThatTheMediaLibraryDoesNotTakeIsAnAlert() :void
+    {
+        $doctor = new MediaDoctor
+        (
+            new Catalogues( [ new Catalogue( 'logos' , 'Logos' , [ 'image/webp' ] , 50 , maxPixels : 100 , conversions : [ new MediaConversion( 'image/png' , 'image/webp' ) ] ) ] ) ,
+            new Storages( [ 'disk' => $this->storage ] ) ,
+            $this->model ,
+            clock : fn() :int => self::NOW ,
+            types : MediaTypes::fromConfig( [ MediaConfig::TYPES => [ 'image/webp' ] ] , [] )
+        ) ;
+
+        $this->assertContains
+        (
+            'The catalogue "logos" names types of file the media library does not take : image/png — it admits no file of them.' ,
+            $doctor->alerts( $doctor->diagnose() )
+        ) ;
     }
 
     public function testTheTypesOfFileTheMediaLibraryDoesNotTakeAreAlerts() :void

@@ -32,6 +32,7 @@ use oihana\medias\enums\MediaShareLinkField ;
 use oihana\medias\enums\MediaShareRefusal ;
 use oihana\medias\MediaArchiver ;
 use oihana\medias\MediaCompanion ;
+use oihana\medias\MediaConversion ;
 use oihana\medias\MediaCopier ;
 use oihana\medias\MediaDepositExaminer ;
 use oihana\medias\MediaDeposits ;
@@ -1629,6 +1630,19 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertSame( [ 'deposit' , 20 ] , [ $opened[ 'role' ] ?? null , $opened[ 'filesLeft' ] ?? null ] ) ;
         $this->assertSame( $expected , self::served( $this->ask( 'get' , [ 'token' => $token ] , headers : $headers ) ) ) ;
         $this->assertSame( [ 'codeRequired' => true , 'email' => 'j•••@example.org' ] , self::served( $this->ask( 'get' , [ 'token' => $token ] ) ) , 'nothing before the code' ) ;
+    }
+
+    /**
+     * The sender is told every type that may be sent, whatever becomes of the file.
+     */
+    public function testALinkThatTakesFilesNamesTheTypesItsCatalogueConverts() :void
+    {
+        [ $token , $headers ] = $this->openDeposit() ;
+
+        $this->catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/webp' ] , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( [ 'closed' ] , deposit : true ) , conversions : [ new MediaConversion( 'image/png' , 'image/webp' ) ] ) ] ) ;
+        $this->links      = $this->linksOf( $this->catalogues ) ;
+
+        $this->assertSame( [ 'image/webp' , 'image/png' ] , self::served( $this->ask( 'get' , [ 'token' => $token ] , headers : $headers ) )[ 'mimeTypes' ] ?? null ) ;
     }
 
     /**

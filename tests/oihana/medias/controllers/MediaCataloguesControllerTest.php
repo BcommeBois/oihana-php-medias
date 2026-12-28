@@ -823,6 +823,32 @@ final class MediaCataloguesControllerTest extends TestCase
     }
 
     /**
+     * 🔑 Served to whoever reads the catalogue, one written before `conversions` included : an empty list, never a null.
+     */
+    public function testTheConversionsAreAlwaysServedAndChangeWithTheRightOfTheRules() :void
+    {
+        unset( $this->model->documents[ 'posters' ][ MediaCatalogue::CONVERSIONS ] ) ;
+
+        $this->assertSame( [ [] , [] ] , array_column( $this->ask( 'list' )[ 1 ] , MediaCatalogue::CONVERSIONS ) ) ;
+        $this->assertSame( [ Write::TYPE => 'array' ] , $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::WRITES ][ HttpMethod::patch ][ MediaCatalogue::CONVERSIONS ] ) ;
+
+        $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' ] ;
+        $rules  = [ ...$manage , 'FIELDS:rules.update' ] ;
+        $webp   = [ MediaCatalogue::MIME_TYPES => [ 'image/webp' ] , MediaCatalogue::MAX_PIXELS => 1000000 , MediaCatalogue::CONVERSIONS => [ [ 'from' => 'image/png' , 'to' => 'image/webp' , 'lossless' => true ] ] ] ;
+
+        $this->assertSame( 403 , $this->ask( 'patch' , $manage , 'posters' , $webp )[ 0 ] ) ;
+        $this->assertSame( 200 , $this->ask( 'patch' , $rules  , 'posters' , $webp )[ 0 ] ) ;
+        $this->assertSame( $webp[ MediaCatalogue::CONVERSIONS ] , $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::CONVERSIONS ] , 'plain, as a client sends it back' ) ;
+
+        $this->assertSame( 422 , $this->ask( 'patch' , $rules , 'posters' , [ MediaCatalogue::CONVERSIONS => [ [ 'from' => 'image/png' ] ] ] )[ 0 ] ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , $rules , 'posters' , [ MediaCatalogue::CONVERSIONS => null ] )[ 0 ] , 'an empty list, not a null' ) ;
+
+        [ $status , $refusal ] = $this->ask( 'patch' , $rules , 'posters' , [ MediaCatalogue::CONVERSIONS => [ [ 'from' => 'image/x-unknown' , 'to' => 'image/webp' ] ] ] ) ;
+
+        $this->assertSame( [ 422 , 'mimeTypes' , [ 'image/x-unknown' ] ] , [ $status , $refusal[ 'reason' ] ?? null , $refusal[ MediaCatalogue::MIME_TYPES ] ?? null ] ) ;
+    }
+
+    /**
      * 🔑 Served to whoever reads the catalogue, one written before `embeds` included : an empty list, never a null.
      */
     public function testTheSitesAreAlwaysServedAndOneNotKnownIsNamed() :void

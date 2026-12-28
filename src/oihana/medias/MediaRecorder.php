@@ -37,11 +37,12 @@ use function oihana\files\images\getImageDimensions ;
 use function oihana\files\images\getSvgDimensions ;
 use function oihana\files\images\getSvgThreats ;
 use function oihana\files\images\readImageData ;
-use function oihana\files\matchesMimeType ;
 use function oihana\medias\helpers\mediaAdditionalType ;
 use function oihana\medias\helpers\mediaAssertSafeSvg ;
 use function oihana\medias\helpers\mediaAssertStorageRoom ;
 use function oihana\medias\helpers\mediaAutoPublication ;
+use function oihana\medias\helpers\mediaConvertedName ;
+use function oihana\medias\helpers\mediaConvertImage ;
 use function oihana\medias\helpers\mediaExisting ;
 use function oihana\medias\helpers\mediaHasPixels ;
 use function oihana\medias\helpers\mediaKeptPhotoData ;
@@ -66,13 +67,15 @@ use function oihana\medias\helpers\mediaPhotoFields ;
  * 5. an image gives its dimensions without being decoded — those of the image turned upright, as it is seen —, and
  *    has no more pixels than the catalogue takes. A SVG gives those its file tells ({@see getSvgDimensions()}) : it has no
  *    pixels, so no limit is checked, and one that tells nothing enters without any ;
- * 6. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
- * 7. there is room : the files of the catalogue, its trash included, stay within its `maxTotalBytes`, and its storage
+ * 6. an image the catalogue keeps in another type ({@see Catalogue::conversion()}) is written in it : this new file is the
+ *    one kept, weighed and compared from here on, and the file received is left aside ;
+ * 7. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
+ * 8. there is room : the files of the catalogue, its trash included, stay within its `maxTotalBytes`, and its storage
  *    keeps its own `minFreeBytes` free ({@see Storages::minFreeBytes()}) — a file the storage already holds takes no
  *    more room on it ;
- * 8. the file is stored by its hash, in the storage of the catalogue — after the picture sent with it, when the file is
+ * 9. the file is stored by its hash, in the storage of the catalogue — after the picture sent with it, when the file is
  *    not an image : one that cannot be used refuses the file too ({@see MediaThumbnailer}) ;
- * 9. the record is written — its `additionalType` told by the type of its content (`ImageObject`, `VideoObject`,
+ * 10. the record is written — its `additionalType` told by the type of its content (`ImageObject`, `VideoObject`,
  *    `AudioObject`, or `MediaObject`), and what an image tells of itself, as its catalogue and the sending keep it
  *    ({@see mediaKeptPhotoData()}, {@see mediaPhotoFields()}) : the position, the camera, the author in
  *    `contentLocation` and `exifData` ; the date of the shot, the caption and the keywords when the caller gives none
@@ -85,8 +88,8 @@ use function oihana\medias\helpers\mediaPhotoFields ;
  *
  * {@see check()} runs the same checks and writes nothing : what a run tells before it is confirmed.
  *
- * The data of the photo are read in the file, never an error : a data the file does not give, or cannot be read, is
- * left out. The file stored keeps them all, as it came.
+ * The data of the photo are read in the file received, never an error : a data the file does not give, or cannot be read,
+ * is left out. The file stored keeps them all, as it came — but one written in another type, that has none.
  *
  * **The file first, the record after** : a stored file without a record is harmless — a diagnostic finds it —,
  * a record without a file would be a loss. The file given is neither moved nor removed : the caller created it,
@@ -282,7 +285,16 @@ final class MediaRecorder
     {
         $rules      = $this->catalogues->open( $catalogue ) ;
         $storageKey = $this->storages->keyOf( $rules ) ;
-        $entry      = $this->inspect( $rules , $file , [ $filename ] , closedIn : $closedIn ) ;
+        $converted  = null ;
+
+        try
+        {
+            $entry = $this->inspect( $rules , $file , [ $filename ] , closedIn : $closedIn , converted : $converted ) ;
+        }
+        finally
+        {
+            self::discard( $converted ) ;
+        }
 
         if ( $entry->existing !== null )
         {
@@ -355,62 +367,78 @@ final class MediaRecorder
         $storageKey = $this->storages->keyOf( $rules ) ;
         $storage    = $this->storages->forCatalogue( $rules ) ;
 
-        $entry = $this->inspect( $rules , $file , [ $filename , $fields[ Schema::NAME ] ?? null ] , $mimeTypes , $fields[ MediaProp::CLOSED_IN ] ?? null , $reusable ) ;
+        $converted = null ;
 
-        if ( $entry->existing !== null )
+        try
         {
-            $storage->put( $entry->sha256 , $file ) ;
+            $entry = $this->inspect( $rules , $file , [ $filename , $fields[ Schema::NAME ] ?? null ] , $mimeTypes , $fields[ MediaProp::CLOSED_IN ] ?? null , $reusable , $converted ) ;
 
-            $reused = true ;
+            $stored = $converted ?? $file ;
 
-            return $entry->existing ;
+            if ( $entry->existing !== null )
+            {
+                $storage->put( $entry->sha256 , $stored ) ;
+
+                $reused = true ;
+
+                return $entry->existing ;
+            }
+
+            $this->assertRoom( $rules , $storageKey , $entry , $this->alerter ) ;
+
+            $companion = $thumbnail === null || mediaHasPixels( $entry->mimeType ) ? null : $this->thumbnailer->keep( $catalogue , $storageKey , $thumbnail ) ;
+
+            $storage->put( $entry->sha256 , $stored ) ;
+
+            $now = $this->clock !== null ? ( $this->clock )() : now() ;
+
+            $record =
+            [
+                ...( mediaHasPixels( $entry->mimeType ) ? $this->photoFields( $file , $kept , $fields ) : [] ) ,
+                ...$fields ,
+                ...( $facts?->of( $entry->mimeType ) ?? [] ) ,
+                MediaProp::CATALOGUE    => $catalogue ,
+                MediaProp::NATURE       => MediaNature::HOSTED ,
+                MediaProp::PROVENANCE   => $provenance ,
+                MediaProp::STORAGE      => $storageKey ,
+                Schema::ADDITIONAL_TYPE => mediaAdditionalType( $entry->mimeType , $this->types ) ,
+                Schema::ENCODING_FORMAT => $entry->mimeType ,
+                Schema::CONTENT_SIZE    => $entry->size ,
+                Schema::SHA256          => $entry->sha256 ,
+                Schema::UPLOAD_DATE     => $now ,
+            ] ;
+
+            if ( $entry->from !== null && is_string( $record[ Schema::NAME ] ?? null ) )
+            {
+                $record[ Schema::NAME ] = mediaConvertedName( $record[ Schema::NAME ] , $entry->from , $entry->mimeType ) ;
+            }
+
+            if ( $companion !== null )
+            {
+                $record[ MediaProp::COMPANIONS ] = [ $companion->toArray() ] ;
+            }
+
+            if ( $entry->dimensions !== null )
+            {
+                [ $record[ Schema::WIDTH ] , $record[ Schema::HEIGHT ] ] = $entry->dimensions ;
+            }
+
+            if ( $source !== null )
+            {
+                $record[ MediaProp::SOURCE ] = $source ;
+            }
+
+            if ( $provenance !== MediaProvenance::DEPOSITED )
+            {
+                $record = [ ...$record , ...mediaAutoPublication( $rules , $record , $fields[ Schema::AUTHOR ] ?? null , $now ) ] ;
+            }
+
+            return $this->model->insert( [ Arango::DOC => $record ] ) ;
         }
-
-        $this->assertRoom( $rules , $storageKey , $entry , $this->alerter ) ;
-
-        $companion = $thumbnail === null || mediaHasPixels( $entry->mimeType ) ? null : $this->thumbnailer->keep( $catalogue , $storageKey , $thumbnail ) ;
-
-        $storage->put( $entry->sha256 , $file ) ;
-
-        $now = $this->clock !== null ? ( $this->clock )() : now() ;
-
-        $record =
-        [
-            ...( mediaHasPixels( $entry->mimeType ) ? $this->photoFields( $file , $kept , $fields ) : [] ) ,
-            ...$fields ,
-            ...( $facts?->of( $entry->mimeType ) ?? [] ) ,
-            MediaProp::CATALOGUE    => $catalogue ,
-            MediaProp::NATURE       => MediaNature::HOSTED ,
-            MediaProp::PROVENANCE   => $provenance ,
-            MediaProp::STORAGE      => $storageKey ,
-            Schema::ADDITIONAL_TYPE => mediaAdditionalType( $entry->mimeType , $this->types ) ,
-            Schema::ENCODING_FORMAT => $entry->mimeType ,
-            Schema::CONTENT_SIZE    => $entry->size ,
-            Schema::SHA256          => $entry->sha256 ,
-            Schema::UPLOAD_DATE     => $now ,
-        ] ;
-
-        if ( $companion !== null )
+        finally
         {
-            $record[ MediaProp::COMPANIONS ] = [ $companion->toArray() ] ;
+            self::discard( $converted ) ;
         }
-
-        if ( $entry->dimensions !== null )
-        {
-            [ $record[ Schema::WIDTH ] , $record[ Schema::HEIGHT ] ] = $entry->dimensions ;
-        }
-
-        if ( $source !== null )
-        {
-            $record[ MediaProp::SOURCE ] = $source ;
-        }
-
-        if ( $provenance !== MediaProvenance::DEPOSITED )
-        {
-            $record = [ ...$record , ...mediaAutoPublication( $rules , $record , $fields[ Schema::AUTHOR ] ?? null , $now ) ] ;
-        }
-
-        return $this->model->insert( [ Arango::DOC => $record ] ) ;
     }
 
     /**
@@ -512,6 +540,51 @@ final class MediaRecorder
     }
 
     /**
+     * Writes an image in the type its catalogue keeps, and refuses one that cannot be, or that then weighs too much.
+     *
+     * @param Catalogue       $rules      The catalogue.
+     * @param string          $file       The path of the image received.
+     * @param MediaConversion $conversion What the catalogue does with it.
+     *
+     * @return string The path of the file written : the caller removes it.
+     *
+     * @throws MediaRejectedException When the image cannot be written in this type, or weighs more than the catalogue takes.
+     * @throws FileException          When the file cannot be written.
+     */
+    private function convert( Catalogue $rules , string $file , MediaConversion $conversion ) :string
+    {
+        try
+        {
+            $converted = mediaConvertImage( $file , $conversion ) ;
+        }
+        catch ( ImagickException )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::UNREADABLE_IMAGE ,
+                $rules->key ,
+                sprintf( 'The image of type "%s" cannot be written as "%s".' , $conversion->from , $conversion->to )
+            ) ;
+        }
+
+        $size = (int) filesize( $converted ) ;
+
+        if ( $size > $rules->maxBytes )
+        {
+            unlink( $converted ) ;
+
+            throw new MediaRejectedException
+            (
+                MediaRejection::TOO_LARGE ,
+                $rules->key ,
+                sprintf( 'Written as "%s", the image weighs %d bytes, the catalogue "%s" takes %d at most.' , $conversion->to , $size , $rules->key , $rules->maxBytes )
+            ) ;
+        }
+
+        return $converted ;
+    }
+
+    /**
      * Reads the dimensions of an image, and refuses one that has too many pixels.
      *
      * A SVG has no pixels : its dimensions are those its file tells, they give its shape, and are never refused. A type that
@@ -557,7 +630,22 @@ final class MediaRecorder
     }
 
     /**
-     * Runs the checks of the way in that ask nothing of the room, and tells what is read of the file. Nothing is written.
+     * Removes the file an image was written in, once it is stored or refused.
+     *
+     * @param string|null $converted Its path ; null when nothing was converted.
+     *
+     * @return void
+     */
+    private static function discard( ?string $converted ) :void
+    {
+        if ( $converted !== null && is_file( $converted ) )
+        {
+            unlink( $converted ) ;
+        }
+    }
+
+    /**
+     * Runs the checks of the way in that ask nothing of the room, and tells what is read of the file. Nothing is stored.
      *
      * @param Catalogue                 $rules     The catalogue.
      * @param string                    $file      The path of the file.
@@ -565,13 +653,15 @@ final class MediaRecorder
      * @param list<string>              $mimeTypes The types the property the file is sent through takes ; none, any.
      * @param mixed                     $closedIn  The key of the closed folder the file enters ; null for none.
      * @param Closure(string):bool|null $reusable  Whether the rule `reuse` may return the record of a key ; null for any.
+     * @param string|null               $converted Set to the path of the file to keep, when the catalogue keeps the image in
+     *                                             another type : the caller removes it, even after a refusal.
      *
-     * @return MediaEntry
+     * @return MediaEntry What is read of the file to keep.
      *
      * @throws MediaRejectedException When the file breaks a rule of its catalogue.
      * @throws FileException          When the file does not exist or cannot be read.
      */
-    private function inspect( Catalogue $rules , string $file , array $names , array $mimeTypes = [] , mixed $closedIn = null , ?Closure $reusable = null ) :MediaEntry
+    private function inspect( Catalogue $rules , string $file , array $names , array $mimeTypes = [] , mixed $closedIn = null , ?Closure $reusable = null , ?string &$converted = null ) :MediaEntry
     {
         assertFile( $file ) ;
 
@@ -596,7 +686,7 @@ final class MediaRecorder
 
         $mimeType = mediaMimeType( $rules , $this->types , $file , $names , $mimeTypes ) ;
 
-        if ( !matchesMimeType( $mimeType , $rules->mimeTypes ) )
+        if ( !$rules->receives( $mimeType ) )
         {
             throw new MediaRejectedException
             (
@@ -606,13 +696,16 @@ final class MediaRecorder
             ) ;
         }
 
-        if ( !$this->types->admits( $mimeType ) )
+        $conversion = $rules->conversion( $mimeType ) ;
+        $refused    = array_find( [ $mimeType , $conversion->to ?? $mimeType ] , fn( string $type ) :bool => !$this->types->admits( $type ) ) ;
+
+        if ( $refused !== null )
         {
             throw new MediaRejectedException
             (
                 MediaRejection::TYPE_NOT_ALLOWED ,
                 $rules->key ,
-                sprintf( 'The media library does not take the type "%s".' , $mimeType )
+                sprintf( 'The media library does not take the type "%s".' , $refused )
             ) ;
         }
 
@@ -622,6 +715,14 @@ final class MediaRecorder
         }
 
         $dimensions = $this->dimensions( $rules , $file , $mimeType ) ;
+
+        if ( $conversion !== null )
+        {
+            $converted = $this->convert( $rules , $file , $conversion ) ;
+            $file      = $converted ;
+            $mimeType  = $conversion->to ;
+            $size      = (int) filesize( $converted ) ;
+        }
 
         $sha256 = fileChecksum( $file ) ;
 
@@ -641,11 +742,11 @@ final class MediaRecorder
                     ) ;
                 }
 
-                return new MediaEntry( $mimeType , $size , $sha256 , $dimensions , $existing ) ;
+                return new MediaEntry( $mimeType , $size , $sha256 , $dimensions , $existing , $conversion?->from ) ;
             }
         }
 
-        return new MediaEntry( $mimeType , $size , $sha256 , $dimensions ) ;
+        return new MediaEntry( $mimeType , $size , $sha256 , $dimensions , from : $conversion?->from ) ;
     }
 
     /**

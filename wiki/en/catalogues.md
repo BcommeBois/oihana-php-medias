@@ -45,6 +45,7 @@ A declaration the library cannot read is refused when the application starts. It
 | `maxTotalBytes` | The largest weight of the whole catalogue, its trash included |
 | `duplicates` | What to do with a file already there : `allow` (the default) writes one more record, `refuse` refuses the sending, `reuse` returns the record that exists |
 | `embeds` | The sites whose videos or sounds the catalogue takes by their address : `youtube`, `vimeo`, `soundcloud`. None by default |
+| `conversions` | The images the catalogue keeps in another type than the one received (see below). None by default |
 | `photoData` | What is kept of the information a photo holds (see below) |
 
 ### The copies of the images
@@ -86,6 +87,54 @@ A copy is never larger than the original. A new catalogue of images must name it
 | `system` | The application needs it : it is neither archived nor destroyed |
 | `protected` | Its rules no longer change through a route, only through the [command](commands.md) |
 
+## Keeping an image in another type
+
+A catalogue of logos may want a single light format, whatever the one people have at hand. Lea sends `logo.png` ; the catalogue keeps `logo.webp`.
+
+```php
+use oihana\medias\Catalogue ;
+
+$logos = Catalogue::fromArray
+([
+    'key'         => 'logos' ,
+    'mimeTypes'   => [ 'image/svg+xml' , 'image/webp' ] ,
+    'maxBytes'    => 2097152 ,
+    'maxPixels'   => 20000000 ,
+    'conversions' =>
+    [
+        [ 'from' => 'image/png'  , 'to' => 'image/webp' , 'lossless' => true ] ,
+        [ 'from' => 'image/jpeg' , 'to' => 'image/webp' , 'quality'  => 90   ] ,
+    ] ,
+]) ;
+
+$logos->received() ; // [ 'image/svg+xml' , 'image/webp' , 'image/png' , 'image/jpeg' ]
+```
+
+| Key | Purpose |
+|---|---|
+| `from` | The type received : an image made of pixels, by its full name. Neither `image/*` nor a SVG |
+| `to` | The type kept : `image/webp`, `image/png` or `image/jpeg`. It must be in `mimeTypes` |
+| `lossless` | `true` keeps every point of the image. To choose for a logo or a drawing ; a photo would weigh far more |
+| `quality` | Else, the quality, from 1 to 100. 80 by default |
+
+A PNG is always kept without loss, a JPEG never is.
+
+What to know :
+
+- A type named in `from` may be sent, even when it is not in `mimeTypes`. An application then offers both : `received()` gives the list.
+- The file received is not kept. Of an animated image, only the first image stays.
+- The record describes the file kept : its type, its weight, its hash. The extension of its name follows : `logo.png` becomes `logo.webp`.
+- The information of a photo is read before the conversion, then kept in the record by the rule `photoData`. The new file holds none of it.
+- `maxBytes` holds for the file received and for the file kept.
+- A JPEG has no transparency : what was transparent becomes white.
+- The rule holds for what enters next. The media already there stay as they are, and a media moved from another catalogue is not converted : it is refused when its type is not in `mimeTypes`.
+
+The command writes it too :
+
+```bash
+bin/console.php command:medias:catalogues change logos --convert image/png=image/webp:lossless --convert image/jpeg=image/webp:90
+```
+
 ## The information a photo holds
 
 A photo taken with a phone often tells where and when it was taken. For each piece of information, the catalogue chooses a rule :
@@ -107,9 +156,10 @@ Every file goes through `MediaRecorder`, wherever it comes from. The checks are 
 3. its type, **read in its content** and not in its name, is accepted ;
 4. a SVG holds neither code nor anything loaded from elsewhere ;
 5. an image does not have too many pixels ;
-6. the hash of the file (SHA-256) is computed, and the rule of the duplicates applies ;
-7. there is enough room, in the catalogue and on the disk ;
-8. the file is stored under its hash, then its record is written.
+6. when the catalogue keeps it in another type, the image is converted : what follows is about the new file ;
+7. the hash of the file (SHA-256) is computed, and the rule of the duplicates applies ;
+8. there is enough room, in the catalogue and on the disk ;
+9. the file is stored under its hash, then its record is written.
 
 ```php
 use oihana\medias\exceptions\MediaRejectedException ;

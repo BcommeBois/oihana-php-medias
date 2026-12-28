@@ -292,6 +292,12 @@ final class CatalogueTest extends TestCase
             'a site it cannot read'   => [ [ ...$posters , MediaCatalogue::EMBEDS => [ 'https://youtu.be' ] ] ] ,
             'a site twice'            => [ [ ...$posters , MediaCatalogue::EMBEDS => [ 'youtube' , 'youtube' ] ] ] ,
             'a capture twice'         => [ [ ...$posters , MediaCatalogue::CAPTURES => [ [ 'additionalType' => 'voice' ] , [ 'additionalType' => 'voice' , 'maxDuration' => 60 ] ] ] ] ,
+            'conversions as text'     => [ [ ...$posters , MediaCatalogue::CONVERSIONS => 'image/png' ] ] ,
+            'a conversion as text'    => [ [ ...$posters , MediaCatalogue::CONVERSIONS => [ 'image/png' ] ] ] ,
+            'conversions not a list'  => [ [ ...$posters , MediaCatalogue::CONVERSIONS => [ 'from' => 'image/png' , 'to' => 'image/webp' ] ] ] ,
+            'a type converted twice'  => [ [ ...$posters , MediaCatalogue::CONVERSIONS => [ [ 'from' => 'image/png' , 'to' => 'image/webp' ] , [ 'from' => 'image/png' , 'to' => 'image/jpeg' ] ] ] ] ,
+            'a type kept, converted'  => [ [ ...$posters , MediaCatalogue::CONVERSIONS => [ [ 'from' => 'image/png' , 'to' => 'image/webp' ] , [ 'from' => 'image/webp' , 'to' => 'image/jpeg' ] ] ] ] ,
+            'a type kept, not taken'  => [ [ ...$posters , MediaConfig::MIME_TYPES => [ 'image/svg+xml' ] , MediaCatalogue::CONVERSIONS => [ [ 'from' => 'image/png' , 'to' => 'image/webp' ] ] ] ] ,
             'an order as text'        => [ [ ...$posters , MediaCatalogue::ORDER => '2' ] ] ,
             'a color without its hash' => [ [ ...$posters , MediaCatalogue::COLOR => 'F59E0B' ] ] ,
             'a short color'           => [ [ ...$posters , MediaCatalogue::COLOR => '#FFF' ] ] ,
@@ -386,6 +392,30 @@ final class CatalogueTest extends TestCase
         $this->expectExceptionMessage( 'security' ) ;
 
         Catalogue::fromArray( [ ...self::posters() , 'security' => 'link' ] ) ;
+    }
+
+    /**
+     * 🔑 A type converted is received, and never taken : a media of this type is not admitted in the catalogue.
+     */
+    public function testATypeItConvertsIsReceivedAndNotTaken() :void
+    {
+        $conversions = [ [ 'from' => 'image/png' , 'to' => 'image/webp' , 'lossless' => true ] , [ 'from' => 'image/jpeg' , 'to' => 'image/webp' ] ] ;
+
+        $logos = Catalogue::fromArray( [ ...self::posters() , MediaConfig::MIME_TYPES => [ 'image/svg+xml' , 'image/webp' ] , MediaCatalogue::CONVERSIONS => $conversions ] ) ;
+
+        $this->assertSame( [ 'image/svg+xml' , 'image/webp' , 'image/png' , 'image/jpeg' ] , $logos->received() ) ;
+        $this->assertTrue ( $logos->receives( 'image/png'  ) ) ;
+        $this->assertTrue ( $logos->receives( 'image/webp' ) ) ;
+        $this->assertFalse( $logos->receives( 'image/gif'  ) ) ;
+        $this->assertFalse( $logos->admits( 'image/png' ) ) ;
+        $this->assertTrue ( $logos->conversion( 'image/png'  )?->lossless ) ;
+        $this->assertSame ( 80 , $logos->conversion( 'image/jpeg' )?->quality ) ;
+        $this->assertNull ( $logos->conversion( 'image/webp' ) ) ;
+
+        $every = Catalogue::fromArray( [ ...self::posters() , MediaConfig::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::CONVERSIONS => $conversions ] ) ;
+
+        $this->assertSame( [ 'image/*' ] , $every->received() , 'a type already named by its family is not told twice' ) ;
+        $this->assertSame( [] , Catalogue::fromArray( self::posters() )->conversions , 'none by default' ) ;
     }
 
     /**

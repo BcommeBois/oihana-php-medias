@@ -200,6 +200,7 @@ final readonly class MediaCatalogues
         MediaConfig::SECURITY           => Filter::DEFAULT ,
         MediaCatalogue::CAPTURES        => Filter::DEFAULT ,
         MediaCatalogue::EMBEDS          => Filter::DEFAULT ,
+        MediaCatalogue::CONVERSIONS     => Filter::DEFAULT ,
         Schema::ACTIVE                  => Filter::DEFAULT ,
     ] ;
 
@@ -247,6 +248,7 @@ final readonly class MediaCatalogues
     [
         MediaCatalogue::AUTO_PUBLISH    ,
         MediaCatalogue::CAPTURES        ,
+        MediaCatalogue::CONVERSIONS     ,
         MediaCatalogue::COPIES          ,
         MediaCatalogue::DUPLICATES      ,
         MediaCatalogue::EMBEDS          ,
@@ -847,7 +849,8 @@ final readonly class MediaCatalogues
 
         $catalogue = Catalogue::fromArray( [ ...$definition , MediaConfig::KEY => $key ] ) ;
         $mimeTypes = $sent[ MediaCatalogue::MIME_TYPES ] ?? [] ;
-        $unknown   = $this->types->unknown( is_array( $mimeTypes ) ? $mimeTypes : [] ) ;
+        $converted = isset( $sent[ MediaCatalogue::CONVERSIONS ] ) ? array_map( static fn( MediaConversion $conversion ) :string => $conversion->from , $catalogue->conversions ) : [] ;
+        $unknown   = $this->types->unknown( [ ...( is_array( $mimeTypes ) ? array_values( $mimeTypes ) : [] ) , ...$converted ] ) ;
 
         if ( $unknown !== [] )
         {
@@ -898,7 +901,8 @@ final readonly class MediaCatalogues
 
     /**
      * Returns the document of a catalogue : every field but its key, its default when it gives none — null for one that
-     * offers nothing to make on the spot, or takes the media of no site, as for one written before `captures` and `embeds`.
+     * offers nothing to make on the spot, takes the media of no site, or converts nothing, as for one written before
+     * `captures`, `embeds` and `conversions`.
      *
      * @param Catalogue $catalogue The catalogue.
      *
@@ -906,8 +910,9 @@ final readonly class MediaCatalogues
      */
     private static function document( Catalogue $catalogue ) :array
     {
-        $captures = array_map( static fn( MediaCapture $capture ) :array => $capture->toArray() , $catalogue->captures ) ;
-        $sizes    = [] ;
+        $captures    = array_map( static fn( MediaCapture $capture ) :array => $capture->toArray() , $catalogue->captures ) ;
+        $conversions = array_map( static fn( MediaConversion $conversion ) :array => $conversion->toArray() , $catalogue->conversions ) ;
+        $sizes       = [] ;
 
         foreach ( $catalogue->sizes as $size )
         {
@@ -949,6 +954,7 @@ final readonly class MediaCatalogues
             MediaConfig::SECURITY           => self::secured( $catalogue->security ) ,
             MediaCatalogue::CAPTURES        => $captures === [] ? null : $captures ,
             MediaCatalogue::EMBEDS          => $catalogue->embeds === [] ? null : $catalogue->embeds ,
+            MediaCatalogue::CONVERSIONS     => $conversions === [] ? null : $conversions ,
             Schema::ACTIVE                  => $catalogue->active        ,
         ] ;
     }

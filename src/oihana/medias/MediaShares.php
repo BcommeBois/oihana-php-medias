@@ -862,6 +862,7 @@ final readonly class MediaShares
      *     "catalogue" : { "_key" : "posters" , "name" : "posters" , "alternateName" : { "en" : "Posters" } , "color" : "#2E7D32" ,
      *                     "mimeTypes" : [ "image/*" ] , "maxBytes" : 20971520 , "photoData" : { "location" : "ask" } ,
      *                     "captures" : [ { "additionalType" : "voice" , "maxDuration" : 300 } ] , "embeds" : [ "youtube" ] ,
+     *                     "conversions" : [ { "from" : "image/bmp" , "to" : "image/webp" , "lossless" : true } ] ,
      *                     "autoPublish" : false } ,
      *     "role"      : "view" ,
      *     "allFiles"  : false ,
@@ -1215,14 +1216,16 @@ final readonly class MediaShares
                 $photoData = is_array( $photoData ) || is_object( $photoData ) ? toAssociativeArray( $photoData ) : [] ;
                 $location  = $photoData[ MediaPhotoData::LOCATION ] ?? Catalogue::PHOTO_DATA[ MediaPhotoData::LOCATION ] ;
 
-                $captures = $read->{ MediaCatalogue::CAPTURES } ?? null ;
-                $embeds   = $read->{ MediaCatalogue::EMBEDS   } ?? null ;
+                $captures    = $read->{ MediaCatalogue::CAPTURES    } ?? null ;
+                $conversions = $read->{ MediaCatalogue::CONVERSIONS } ?? null ;
+                $embeds      = $read->{ MediaCatalogue::EMBEDS      } ?? null ;
 
                 $served[ MediaCatalogue::MIME_TYPES   ] = $read->{ MediaCatalogue::MIME_TYPES } ?? null ;
                 $served[ MediaCatalogue::MAX_BYTES    ] = $read->{ MediaCatalogue::MAX_BYTES  } ?? null ;
                 $served[ MediaCatalogue::PHOTO_DATA   ] = [ MediaPhotoData::LOCATION => $location ] ;
                 $served[ MediaCatalogue::CAPTURES     ] = is_array( $captures ) ? mediaDocumentFields( $captures ) : [] ;
-                $served[ MediaCatalogue::EMBEDS       ] = is_array( $embeds   ) ? $embeds : [] ;
+                $served[ MediaCatalogue::CONVERSIONS  ] = is_array( $conversions ) ? mediaDocumentFields( $conversions ) : [] ;
+                $served[ MediaCatalogue::EMBEDS       ] = is_array( $embeds ) ? $embeds : [] ;
                 $served[ MediaCatalogue::AUTO_PUBLISH ] = ( $read->{ MediaCatalogue::AUTO_PUBLISH } ?? false ) === true ;
             }
 

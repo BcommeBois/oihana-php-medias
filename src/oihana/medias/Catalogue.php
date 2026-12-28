@@ -82,7 +82,8 @@ use function oihana\medias\helpers\mediaIsLabel ;
  * ({@see MediaSecurity}) : nothing by default. `captures` lists what an application offers to make on the spot in it — a
  * voice, a film, a photo ({@see MediaCapture}) — : nothing by default, and never a reason to refuse a file. `embeds`
  * names the sites whose media it takes without their file, a video of YouTube
- * ({@see \oihana\medias\embeds\MediaEmbeds}) : none by default.
+ * ({@see \oihana\medias\embeds\MediaEmbeds}) : none by default. `conversions` names the images it receives in a type and
+ * keeps in another ({@see MediaConversion}) : none by default.
  *
  * @author  Marc Alcaraz
  * @package oihana\medias
@@ -123,6 +124,8 @@ final readonly class Catalogue
      *                                   default.
      * @param bool            $autoPublish Whether a file is published as soon as it enters ; only in a public catalogue, and
      *                                     never by default.
+     * @param list<MediaConversion> $conversions The images it keeps in another type than the one received, each type
+     *                                           received once ; none by default. It receives these types with `mimeTypes`.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -153,7 +156,8 @@ final readonly class Catalogue
         public MediaSecurity     $security      = new MediaSecurity() ,
         public array             $captures      = [] ,
         public array             $embeds        = [] ,
-        public bool              $autoPublish   = false
+        public bool              $autoPublish   = false ,
+        public array             $conversions   = []
     )
     {
         if ( preg_match( self::KEY_PATTERN , $key ) !== 1 )
@@ -224,6 +228,26 @@ final readonly class Catalogue
         if ( array_unique( $made ) !== $made )
         {
             throw new InvalidArgumentException( sprintf( 'The catalogue "%s" names a capture twice : %s.' , $key , implode( ', ' , $made ) ) ) ;
+        }
+
+        $received = array_map( static fn( MediaConversion $conversion ) :string => $conversion->from , $conversions ) ;
+
+        if ( array_unique( $received ) !== $received )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" converts a type twice : %s.' , $key , implode( ', ' , $received ) ) ) ;
+        }
+
+        foreach ( $conversions as $conversion )
+        {
+            if ( !$this->admits( $conversion->to ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue "%s" converts "%s" to "%s", a type it does not take.' , $key , $conversion->from , $conversion->to ) ) ;
+            }
+
+            if ( in_array( $conversion->to , $received , true ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue "%s" converts "%s" to "%s", a type it converts too.' , $key , $conversion->from , $conversion->to ) ) ;
+            }
         }
 
         if ( array_unique( $embeds ) !== $embeds )
@@ -349,6 +373,7 @@ final readonly class Catalogue
         MediaCatalogue::AUTO_PUBLISH ,
         MediaCatalogue::CAPTURES     ,
         MediaCatalogue::COLOR        ,
+        MediaCatalogue::CONVERSIONS  ,
         MediaConfig::COPIES          ,
         Schema::DESCRIPTION          ,
         MediaConfig::DUPLICATES      ,
@@ -407,9 +432,9 @@ final readonly class Catalogue
      * The name falls back on the key, `public` and `autoPublish` on `false`, `duplicates` on `allow`, `storage` on the
      * only storage declared, `maxTotalBytes` on no limit, `photoData` on {@see self::PHOTO_DATA}, `sizes` on none, `copies` on
      * `demand`, `formats` on {@see self::FORMATS}, `quality` on 80, `alternateName`, `description`, `order` and
-     * `color` on nothing, `captures` and `embeds` on none, `active` on `true`, `system` and `protected` on `false`, `maxPixels` on
-     * nothing — but it is required when the catalogue takes images ; every other key is required, and a key the
-     * catalogue does not know is refused — a misspelled rule would otherwise be dropped in silence.
+     * `color` on nothing, `captures`, `conversions` and `embeds` on none, `active` on `true`, `system` and `protected` on
+     * `false`, `maxPixels` on nothing — but it is required when the catalogue takes images ; every other key is required,
+     * and a key the catalogue does not know is refused — a misspelled rule would otherwise be dropped in silence.
      *
      * @param array<mixed> $definition The block, with the keys of {@see MediaConfig}.
      *
@@ -458,6 +483,7 @@ final readonly class Catalogue
         $captures   = $definition[ MediaCatalogue::CAPTURES     ] ?? [] ;
         $embeds     = $definition[ MediaCatalogue::EMBEDS       ] ?? [] ;
         $publishes  = $definition[ MediaCatalogue::AUTO_PUBLISH ] ?? false ;
+        $converts   = $definition[ MediaCatalogue::CONVERSIONS  ] ?? [] ;
 
         if ( !is_string( $name ) )
         {
@@ -562,6 +588,11 @@ final readonly class Catalogue
             throw new InvalidArgumentException( sprintf( 'The captures of the catalogue "%s" must be a list of tables.' , $key ) ) ;
         }
 
+        if ( !is_array( $converts ) || !array_is_list( $converts ) || array_filter( $converts , is_array( ... ) ) !== $converts )
+        {
+            throw new InvalidArgumentException( sprintf( 'The conversions of the catalogue "%s" must be a list of tables.' , $key ) ) ;
+        }
+
         if ( !is_array( $embeds ) || array_filter( $embeds , is_string( ... ) ) !== $embeds || !array_is_list( $embeds ) )
         {
             throw new InvalidArgumentException( sprintf( 'The sites of the catalogue "%s" must be a list of names.' , $key ) ) ;
@@ -573,6 +604,7 @@ final readonly class Catalogue
         }
 
         $captures = array_map( static fn( array $capture ) :MediaCapture => MediaCapture::fromArray( $capture , $key ) , $captures ) ;
+        $converts = array_map( static fn( array $conversion ) :MediaConversion => MediaConversion::fromArray( $conversion , $key ) , $converts ) ;
         $sizes    = array_map( static fn( array $size ) :MediaSize => MediaSize::fromArray( $size , $key ) , $sizes ) ;
 
         /**
@@ -584,7 +616,7 @@ final readonly class Catalogue
         (
             $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal ,
             $photoData , $sizes , $copies , $formats , $quality , $alternate , $describe , $order , $active , $system , $protected ,
-            $color , MediaSecurity::fromArray( $security ) , $captures , $embeds , $publishes
+            $color , MediaSecurity::fromArray( $security ) , $captures , $embeds , $publishes , $converts
         ) ;
     }
 
@@ -604,6 +636,18 @@ final readonly class Catalogue
     public function admits( string $mimeType ) :bool
     {
         return matchesMimeType( $mimeType , $this->mimeTypes ) ;
+    }
+
+    /**
+     * Returns what the catalogue does with an image of a type it keeps in another ; null for a file kept as it comes.
+     *
+     * @param string $mimeType The type of the file received.
+     *
+     * @return MediaConversion|null
+     */
+    public function conversion( string $mimeType ) :?MediaConversion
+    {
+        return array_find( $this->conversions , static fn( MediaConversion $conversion ) :bool => $conversion->from === $mimeType ) ;
     }
 
     /**
@@ -661,6 +705,35 @@ final readonly class Catalogue
     public function photoRule( string $data ) :string
     {
         return $this->photoData[ $data ] ?? self::PHOTO_DATA[ $data ] ?? MediaPhotoRule::DROP ;
+    }
+
+    /**
+     * Returns the types of file that may be sent to the catalogue : those it takes, and those it converts.
+     *
+     * ```php
+     * $logos->mimeTypes ;  // [ 'image/svg+xml' , 'image/webp' ]
+     * $logos->received() ; // [ 'image/svg+xml' , 'image/webp' , 'image/png' ]
+     * ```
+     *
+     * @return list<string>
+     */
+    public function received() :array
+    {
+        $converted = array_map( static fn( MediaConversion $conversion ) :string => $conversion->from , $this->conversions ) ;
+
+        return [ ...$this->mimeTypes , ...array_values( array_filter( $converted , fn( string $mimeType ) :bool => !$this->admits( $mimeType ) ) ) ] ;
+    }
+
+    /**
+     * Tells whether a file of a type may be sent to the catalogue : it takes the type ({@see self::admits()}), or converts it.
+     *
+     * @param string $mimeType The type of the file.
+     *
+     * @return bool
+     */
+    public function receives( string $mimeType ) :bool
+    {
+        return $this->admits( $mimeType ) || $this->conversion( $mimeType ) !== null ;
     }
 
     /**

@@ -6,6 +6,7 @@ use InvalidArgumentException ;
 
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
+use oihana\medias\MediaConversion ;
 use oihana\medias\enums\MediaOnRemove ;
 use oihana\medias\enums\MediaPropertyField ;
 use oihana\medias\enums\MediaPropertyRefusal ;
@@ -420,6 +421,24 @@ final class MediaPropertyTest extends TestCase
         $this->assertSame( [ 'image/*' ] , $accepts( [ 'image/*' ] , [ 'image/*' ] ) , 'a wildcard both name, once' ) ;
         $this->assertSame( [] , $accepts( [ 'application/pdf' ] , [ 'image/*' ] ) ) ;
         $this->assertSame( [] , $accepts( [ 'image/svg+xml' ] , [ 'image/*' ] ) ) ;
+    }
+
+    /**
+     * 🔑 Whoever sends a file through the property may send a type the catalogue converts to one the property takes.
+     */
+    public function testAcceptsATypeTheCatalogueConvertsToOneItTakes() :void
+    {
+        $logos = new Catalogue( 'posters' , 'Posters' , [ 'image/svg+xml' , 'image/webp' ] , 2097152 , maxPixels : 1000000 , conversions : [ new MediaConversion( 'image/png' , 'image/webp' ) ] ) ;
+
+        $accepts = static fn( array $property ) :array => self::property( $property )->accepts( $logos ) ;
+
+        $this->assertSame( [ 'image/svg+xml' , 'image/webp' , 'image/png' ] , $accepts( [] ) ) ;
+        $this->assertSame( [ 'image/webp' , 'image/png' ] , $accepts( [ MediaPropertyField::MIME_TYPES => [ 'image/webp' ] , MediaPropertyField::MIN_WIDTH => 30 ] ) ) ;
+        $this->assertSame( [ 'image/svg+xml' ] , $accepts( [ MediaPropertyField::MIME_TYPES => [ 'image/svg+xml' ] ] ) , 'not what it would refuse once converted' ) ;
+
+        $every = new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 2097152 , maxPixels : 1000000 , conversions : [ new MediaConversion( 'image/png' , 'image/webp' ) ] ) ;
+
+        $this->assertSame( [ 'image/*' ] , self::property( [] )->accepts( $every ) , 'its family already names it' ) ;
     }
 
     public function testASmallestImageAcceptsTheTypesOfImagesAlone() :void

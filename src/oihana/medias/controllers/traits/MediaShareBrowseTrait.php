@@ -468,7 +468,7 @@ trait MediaShareBrowseTrait
                 MediaShareLinkField::ROLE              => MediaShareRole::DEPOSIT ,
                 Schema::ADDITIONAL_TYPE                => $type ,
                 MediaShareLinkField::FOLDER            => self::folderOf( $object ) ,
-                MediaShareLinkField::MIME_TYPES        => $this->catalogues->get( self::text( $link , MediaProp::CATALOGUE ) )->mimeTypes ?? [] ,
+                MediaShareLinkField::MIME_TYPES        => $this->catalogues->get( self::text( $link , MediaProp::CATALOGUE ) )?->received() ?? [] ,
                 MediaShareLinkField::MAX_BYTES         => $this->links->depositMaxBytes( $link ) ,
                 MediaShareLinkField::FILES_LEFT        => MediaShareLinks::filesLeft( $link ) ,
                 MediaShareLinkField::BYTES_LEFT        => MediaShareLinks::bytesLeft( $link ) ,

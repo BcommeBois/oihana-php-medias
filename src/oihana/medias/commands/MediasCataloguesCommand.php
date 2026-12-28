@@ -33,6 +33,7 @@ use oihana\medias\MediaCatalogueDestroyer ;
 use oihana\medias\MediaCatalogueProperties ;
 use oihana\medias\MediaCatalogueRights ;
 use oihana\medias\MediaCatalogues ;
+use oihana\medias\MediaConversion ;
 use oihana\medias\MediaMover ;
 use oihana\medias\MediaTypes ;
 
@@ -104,8 +105,10 @@ use function oihana\medias\helpers\mediaTrashLabel ;
  * A label (`--alternate-name`, `--description`) is a text, or a text by language, the option given once a language :
  * `--alternate-name fr=Affiches --alternate-name en=Posters`. A size is `<name>:<width>[x<height>][:<fit>]`, a rule of
  * the data of a photo `<data>=<rule>`, what is made on the spot `<type>[:<seconds>]` (`--capture voice:300`,
- * `--capture photo`), a list (`--types`, `--formats`, `--embeds`) the option given again or its values separated by commas. A color
- * (`--color`) is `#RRGGBB` ; empty, it is erased.
+ * `--capture photo`), an image kept in another type `<from>=<to>[:lossless|:<quality>]`
+ * (`--convert image/png=image/webp:lossless`, `--convert image/jpeg=image/webp:90`), a list (`--types`, `--formats`,
+ * `--embeds`) the option given again or its values separated by commas. A color (`--color`) is `#RRGGBB` ; empty, it is
+ * erased.
  *
  * `trash` and `destroy` ask for the key of the catalogue again, in a terminal.
  *
@@ -351,6 +354,11 @@ class MediasCataloguesCommand extends Kernel
     public const string OPTION_COLOR = 'color' ;
 
     /**
+     * The option : an image it keeps in another type than the one received.
+     */
+    public const string OPTION_CONVERT = 'convert' ;
+
+    /**
      * The option : when its copies are made.
      */
     public const string OPTION_COPIES = 'copies' ;
@@ -495,6 +503,11 @@ class MediasCataloguesCommand extends Kernel
      * What is made on the spot : `<type>[:<seconds>]`.
      */
     private const string CAPTURE_PATTERN = '/^([^:]+)(?::(\d+))?$/' ;
+
+    /**
+     * An image kept in another type : `<from>=<to>[:lossless|:<quality>]`.
+     */
+    private const string CONVERSION_PATTERN = '/^([^=:]+)=([^=:]+)(?::(lossless|\d+))?$/' ;
 
     /**
      * What separates the values of a list given in one option.
@@ -676,6 +689,7 @@ class MediasCataloguesCommand extends Kernel
         $this->addOption( self::OPTION_QUALITY         , null , InputOption::VALUE_REQUIRED , 'The quality of its copies, from 1 to 100.' ) ;
         $this->addOption( self::OPTION_PHOTO_DATA      , null , $many                       , 'What it keeps of a data of a photo : <data>=<rule>.' ) ;
         $this->addOption( self::OPTION_CAPTURE         , null , $many                       , 'What an application offers to make on the spot : <type>[:<seconds>], voice, video or photo ; empty for none.' ) ;
+        $this->addOption( self::OPTION_CONVERT         , null , $many                       , 'An image it keeps in another type : <from>=<to>[:lossless|:<quality>] ; empty for none.' ) ;
         $this->addOption( self::OPTION_EMBEDS          , null , $many                       , 'The sites whose media it takes without their file : youtube, vimeo… ; empty for none.' ) ;
         $this->addOption( self::OPTION_POLICY          , null , $many                       , 'With create and grant, a policy that receives its capabilities too.' ) ;
         $this->addOption( self::OPTION_NARROW_PROPERTIES , null , InputOption::VALUE_NONE   , 'With change, narrow the properties of media the change would break, rather than refuse it.' ) ;
@@ -798,6 +812,49 @@ class MediasCataloguesCommand extends Kernel
         }
 
         return $captures ;
+    }
+
+    /**
+     * Reads the images kept in another type : `<from>=<to>[:lossless|:<quality>]` ; an empty value for none.
+     *
+     * @param list<string> $values The values of the option.
+     *
+     * @return list<array<string, bool|int|string>>
+     *
+     * @throws InvalidArgumentException When a value cannot be read.
+     */
+    private static function conversions( array $values ) :array
+    {
+        if ( $values === [ '' ] )
+        {
+            return [] ;
+        }
+
+        $conversions = [] ;
+
+        foreach ( $values as $value )
+        {
+            if ( preg_match( self::CONVERSION_PATTERN , $value , $matches ) !== 1 )
+            {
+                throw new InvalidArgumentException( sprintf( 'The option --%s is <from>=<to>[:lossless|:<quality>], "%s" given.' , self::OPTION_CONVERT , $value ) ) ;
+            }
+
+            $how = $matches[ 3 ] ?? null ;
+
+            $conversions[] =
+            [
+                Oihana::FROM => $matches[ 1 ] ,
+                Oihana::TO   => $matches[ 2 ] ,
+                ...match ( $how )
+                {
+                    null             => [] ,
+                    Oihana::LOSSLESS => [ Oihana::LOSSLESS => true ] ,
+                    default          => [ Oihana::QUALITY => (int) $how ] ,
+                } ,
+            ] ;
+        }
+
+        return $conversions ;
     }
 
     /**
@@ -1138,6 +1195,13 @@ class MediasCataloguesCommand extends Kernel
             $fields[ MediaCatalogue::CAPTURES ] = self::captures( $captures ) ;
         }
 
+        $conversions = self::values( $input , self::OPTION_CONVERT ) ;
+
+        if ( $conversions !== null )
+        {
+            $fields[ MediaCatalogue::CONVERSIONS ] = self::conversions( $conversions ) ;
+        }
+
         $photoData = self::values( $input , self::OPTION_PHOTO_DATA ) ;
 
         if ( $photoData !== null )
@@ -1441,7 +1505,11 @@ class MediasCataloguesCommand extends Kernel
                 (string) ( $unadmitted[ $catalogue->key ] ?? 0 ) ,
                 formatFileSize( $usage[ $catalogue->key ][ MediaCatalogues::BYTES ] ?? 0 ) ,
                 $catalogue->maxTotalBytes === null ? '—' : formatFileSize( $catalogue->maxTotalBytes ) ,
-                implode( ', ' , $catalogue->mimeTypes ) ,
+                implode( ', ' ,
+                [
+                    ...$catalogue->mimeTypes ,
+                    ...array_map( static fn( MediaConversion $conversion ) :string => $conversion->from . ' → ' . $conversion->to , $catalogue->conversions ) ,
+                ]) ,
                 $catalogue->embeds === [] ? '—' : implode( ', ' , $catalogue->embeds ) ,
             ] ;
         }

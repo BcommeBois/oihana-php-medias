@@ -187,7 +187,8 @@ final readonly class MediaProperty
     /**
      * Returns the types of file the property takes from a catalogue : those both take. A wildcard stays one only when both
      * name it ; else the full types of the one that names them. A property that asks for a smallest image
-     * ({@see asksImages()}) takes the types of images alone.
+     * ({@see asksImages()}) takes the types of images alone. A type the catalogue converts to one of them comes with them : a
+     * file of this type may be sent.
      *
      * ```php
      * $catalogue->mimeTypes ;            // [ 'image/*' , 'application/pdf' ]
@@ -206,6 +207,14 @@ final readonly class MediaProperty
             ...array_filter( $this->mimeTypes      , static fn( string $mimeType ) :bool => self::takes( $catalogue->mimeTypes , $mimeType ) ) ,
             ...array_filter( $catalogue->mimeTypes , fn( string $mimeType ) :bool => self::takes( $this->mimeTypes , $mimeType ) ) ,
         ])) ;
+
+        foreach ( $catalogue->conversions as $conversion )
+        {
+            if ( self::takes( $mimeTypes , $conversion->to ) && !self::takes( $mimeTypes , $conversion->from ) )
+            {
+                $mimeTypes[] = $conversion->from ;
+            }
+        }
 
         return $this->asksImages()
              ? array_values( array_filter( $mimeTypes , static fn( string $mimeType ) :bool => str_starts_with( $mimeType , Catalogue::IMAGE_FAMILY ) ) )

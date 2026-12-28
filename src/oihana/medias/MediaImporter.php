@@ -35,7 +35,9 @@ use function oihana\arango\db\operators\equal ;
 use function oihana\core\date\now ;
 use function oihana\core\strings\key ;
 use function oihana\files\deleteDirectory ;
+use function oihana\files\fileChecksum ;
 use function oihana\files\makePrivateTemporaryDirectory ;
+use function oihana\medias\helpers\mediaConvertImage ;
 use function oihana\medias\helpers\mediaFileName ;
 use function oihana\medias\helpers\mediaRightsLeft ;
 use function oihana\medias\helpers\mediaTrashCondition ;
@@ -175,6 +177,7 @@ final readonly class MediaImporter
             foreach ( $archive->entries as $entry )
             {
                 $identity = $entry->identity() ;
+                $identity = isset( $known[ $identity ] ) ? $identity : $this->identityIn( $catalogue , $archive , $entry , $directory ) ;
                 $media    = $free[ $identity ][ 0 ] ?? null ;
 
                 if ( $media !== null )
@@ -419,6 +422,47 @@ final readonly class MediaImporter
         }
 
         return $media ;
+    }
+
+    /**
+     * Returns what tells a media of the archive from another in the catalogue : its identity, or the hash of the file it
+     * becomes when the catalogue keeps this type of image in another. An import run again then finds what it brought.
+     * Asked only when the catalogue does not hold the image as it is, as it may from before the conversion was set.
+     *
+     * An image that cannot be converted keeps its own : the way in refuses it, and says why.
+     */
+    private function identityIn( Catalogue $catalogue , MediaExportArchive $archive , MediaExportEntry $entry , string $directory ) :string
+    {
+        $conversion = $entry->nature === MediaNature::HOSTED ? $catalogue->conversion( $entry->mimeType ) : null ;
+
+        if ( $conversion === null )
+        {
+            return $entry->identity() ;
+        }
+
+        $converted = null ;
+
+        try
+        {
+            $content = $directory . DIRECTORY_SEPARATOR . self::FILE_CONTENT ;
+
+            $archive->extract( $entry->sha256 , $content ) ;
+
+            $converted = mediaConvertImage( $content , $conversion ) ;
+
+            return fileChecksum( $converted ) ;
+        }
+        catch ( FileException | ImagickException )
+        {
+            return $entry->identity() ;
+        }
+        finally
+        {
+            if ( $converted !== null )
+            {
+                unlink( $converted ) ;
+            }
+        }
     }
 
     /**

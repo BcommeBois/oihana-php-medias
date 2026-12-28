@@ -58,6 +58,8 @@
             "src/oihana/medias/helpers/mediaClientIp.php" ,
             "src/oihana/medias/helpers/mediaCompanionsExpression.php" ,
             "src/oihana/medias/helpers/mediaContentDisposition.php" ,
+            "src/oihana/medias/helpers/mediaConvertedName.php" ,
+            "src/oihana/medias/helpers/mediaConvertImage.php" ,
             "src/oihana/medias/helpers/mediaCopyName.php" ,
             "src/oihana/medias/helpers/mediaCopyVersion.php" ,
             "src/oihana/medias/helpers/mediaDocumentFields.php" ,

@@ -45,6 +45,7 @@ Une déclaration que la bibliothèque ne sait pas lire est refusée au démarrag
 | `maxTotalBytes` | Le poids maximal de tout le catalogue, sa corbeille comprise |
 | `duplicates` | Que faire d'un fichier déjà présent : `allow` (par défaut) écrit une fiche de plus, `refuse` refuse l'envoi, `reuse` rend la fiche existante |
 | `embeds` | Les sites dont le catalogue prend les vidéos ou les sons par leur adresse : `youtube`, `vimeo`, `soundcloud`. Aucun par défaut |
+| `conversions` | Les images que le catalogue garde dans un autre type que celui reçu (voir plus bas). Aucune par défaut |
 | `photoData` | Ce que l'on garde des informations contenues dans une photo (voir plus bas) |
 
 ### Les copies des images
@@ -86,6 +87,54 @@ Une copie n'est jamais plus grande que l'original. Un nouveau catalogue d'images
 | `system` | L'application en a besoin : il n'est ni archivé, ni détruit |
 | `protected` | Ses règles ne changent plus par une route, seulement par la [commande](commands.md) |
 
+## Garder une image dans un autre type
+
+Un catalogue de logos peut vouloir un seul format léger, quel que soit celui que les gens ont sous la main. Léa envoie `logo.png` ; le catalogue garde `logo.webp`.
+
+```php
+use oihana\medias\Catalogue ;
+
+$logos = Catalogue::fromArray
+([
+    'key'         => 'logos' ,
+    'mimeTypes'   => [ 'image/svg+xml' , 'image/webp' ] ,
+    'maxBytes'    => 2097152 ,
+    'maxPixels'   => 20000000 ,
+    'conversions' =>
+    [
+        [ 'from' => 'image/png'  , 'to' => 'image/webp' , 'lossless' => true ] ,
+        [ 'from' => 'image/jpeg' , 'to' => 'image/webp' , 'quality'  => 90   ] ,
+    ] ,
+]) ;
+
+$logos->received() ; // [ 'image/svg+xml' , 'image/webp' , 'image/png' , 'image/jpeg' ]
+```
+
+| Clé | Rôle |
+|---|---|
+| `from` | Le type reçu : une image faite de pixels, par son nom complet. Ni `image/*`, ni un SVG |
+| `to` | Le type gardé : `image/webp`, `image/png` ou `image/jpeg`. Il doit être dans `mimeTypes` |
+| `lossless` | `true` garde chaque point de l'image. À choisir pour un logo ou un dessin ; une photo pèserait bien plus |
+| `quality` | Sinon, la qualité, de 1 à 100. 80 par défaut |
+
+Un PNG est toujours gardé sans perte, un JPEG ne l'est jamais.
+
+Ce qu'il faut savoir :
+
+- Un type nommé dans `from` peut être envoyé, même s'il n'est pas dans `mimeTypes`. Une application propose donc les deux : `received()` en donne la liste.
+- Le fichier reçu n'est pas gardé. D'une image animée, seule la première image reste.
+- La fiche décrit le fichier gardé : son type, son poids, son empreinte. L'extension de son nom suit : `logo.png` devient `logo.webp`.
+- Les informations d'une photo sont lues avant la conversion, puis rangées dans la fiche selon `photoData`. Le nouveau fichier n'en contient plus aucune.
+- `maxBytes` vaut pour le fichier reçu et pour le fichier gardé.
+- Un JPEG n'a pas de transparence : ce qui était transparent devient blanc.
+- La règle vaut pour ce qui entre ensuite. Les médias déjà là restent comme ils sont, et un média déplacé depuis un autre catalogue n'est pas converti : il est refusé si son type n'est pas dans `mimeTypes`.
+
+La commande l'écrit aussi :
+
+```bash
+bin/console.php command:medias:catalogues change logos --convert image/png=image/webp:lossless --convert image/jpeg=image/webp:90
+```
+
 ## Les informations contenues dans une photo
 
 Une photo de téléphone dit souvent où et quand elle a été prise. Pour chaque information, le catalogue choisit une règle :
@@ -107,9 +156,10 @@ Tout fichier passe par `MediaRecorder`, quelle que soit son origine. Les contrô
 3. son type, **lu dans son contenu** et non dans son nom, est accepté ;
 4. un SVG ne contient ni code ni élément chargé d'ailleurs ;
 5. une image n'a pas trop de pixels ;
-6. l'empreinte du fichier (SHA-256) est calculée, et la règle des doublons s'applique ;
-7. il reste assez de place, dans le catalogue et sur le disque ;
-8. le fichier est rangé sous son empreinte, puis sa fiche est écrite.
+6. si le catalogue la garde dans un autre type, l'image est convertie : la suite porte sur le nouveau fichier ;
+7. l'empreinte du fichier (SHA-256) est calculée, et la règle des doublons s'applique ;
+8. il reste assez de place, dans le catalogue et sur le disque ;
+9. le fichier est rangé sous son empreinte, puis sa fiche est écrite.
 
 ```php
 use oihana\medias\exceptions\MediaRejectedException ;

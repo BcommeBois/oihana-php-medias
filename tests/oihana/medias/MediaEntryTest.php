@@ -25,6 +25,12 @@ final class MediaEntryTest extends TestCase
         $this->assertSame( [ 'application/pdf' , 2048 , hash( 'sha256' , 'datasheet' ) ] , [ $entry->mimeType , $entry->size , $entry->sha256 ] ) ;
         $this->assertNull( $entry->dimensions ) ;
         $this->assertNull( $entry->existing ) ;
+        $this->assertNull( $entry->from ) ;
+    }
+
+    public function testAnImageKeptInAnotherTypeTellsTheTypeReceived() :void
+    {
+        $this->assertSame( 'image/png' , new MediaEntry( 'image/webp' , 256 , hash( 'sha256' , 'logo' ) , [ 40 , 20 ] , from : 'image/png' )->from ) ;
     }
 
     public function testAnImageAlreadyThereTellsItsDimensionsAndTheRecordThatHoldsIt() :void

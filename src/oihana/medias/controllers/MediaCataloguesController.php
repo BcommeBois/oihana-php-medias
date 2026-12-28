@@ -39,6 +39,7 @@ use oihana\medias\exceptions\MediaCatalogueOrderRefusedException ;
 use oihana\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\medias\exceptions\MediaRejectedException ;
 use oihana\medias\MediaCapture ;
+use oihana\medias\MediaConversion ;
 use oihana\medias\MediaCatalogueRights ;
 use oihana\medias\MediaCatalogues ;
 use oihana\medias\MediaSecurity ;
@@ -260,6 +261,7 @@ class MediaCataloguesController extends DocumentsController
         MediaCatalogue::STORAGE         => AQLType::STRING       ,
         MediaCatalogue::AUTO_PUBLISH    => AQLType::BOOL         ,
         MediaCatalogue::CAPTURES        => AQLType::ARRAY        ,
+        MediaCatalogue::CONVERSIONS     => AQLType::ARRAY        ,
         MediaCatalogue::COPIES          => AQLType::STRING       ,
         MediaCatalogue::DUPLICATES      => AQLType::STRING       ,
         MediaCatalogue::EMBEDS          => AQLType::ARRAY        ,
@@ -985,6 +987,7 @@ class MediaCataloguesController extends DocumentsController
 
         $fields[ MediaCatalogue::AUTO_PUBLISH ] = $catalogue->autoPublish ;
         $fields[ MediaCatalogue::CAPTURES     ] = array_map( static fn( MediaCapture $capture ) :array => $capture->toArray() , $catalogue->captures ) ;
+        $fields[ MediaCatalogue::CONVERSIONS  ] = array_map( static fn( MediaConversion $conversion ) :array => $conversion->toArray() , $catalogue->conversions ) ;
         $fields[ MediaCatalogue::EMBEDS       ] = $catalogue->embeds ;
         $fields[ MediaConfig::SECURITY        ] = $catalogue->security->toArray() ;
 
