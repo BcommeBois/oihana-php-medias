@@ -67,6 +67,31 @@ If the person confirms, the application asks again with `?force=true`. This conf
 
 `GET /medias/42/usages` tells where a media is used.
 
+### The media no record shows
+
+A shop closes and its record is deleted. Its logo stays in the catalogue : nothing is thrown away by itself. To find such logos again, the application filters the list :
+
+```text
+GET /medias?filter={"key":"used","val":false}     the media no record shows
+GET /medias?filter={"key":"used","val":true}      the others
+```
+
+The filter and the refusal above follow the same rule : a media is used when a record still there shows it.
+
+> 🚨 A media no record shows is not always a media nobody needs. A PDF shared with a colleague, or an image whose public address was copied into an email, is shown by no record. Look before throwing it away.
+
+The application declares the filter, and the count beside it, in the model of its media, with the collection of the links between its records and the media :
+
+```php
+AQL::FILTERS =>
+[
+    MediaProp::USED => fn( array $init , array &$binds , string $docRef ) :string
+        => mediaUsedCondition( 'shop_has_media' , $init , $docRef ) ,
+]
+```
+
+`mediaUsedExpression()` gives the value alone, `true` or `false`, for a facet that counts both.
+
 ## See also
 
 - Sources : [`MediaFolders`](../../src/oihana/medias/MediaFolders.php), [`MediaClosedFolders`](../../src/oihana/medias/MediaClosedFolders.php), [`MediaMover`](../../src/oihana/medias/MediaMover.php), [`MediaPurger`](../../src/oihana/medias/MediaPurger.php), [`MediaFoldersController`](../../src/oihana/medias/controllers/MediaFoldersController.php).

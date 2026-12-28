@@ -67,6 +67,31 @@ Si la personne confirme, l'application recommence avec `?force=true`. Cette conf
 
 `GET /medias/42/usages` dit où un média est utilisé.
 
+### Les médias qu'aucune fiche ne montre
+
+Un magasin ferme et sa fiche est supprimée. Son logo reste dans le catalogue : rien n'est jeté tout seul. Pour retrouver ces logos, l'application filtre la liste :
+
+```text
+GET /medias?filter={"key":"used","val":false}     les médias qu'aucune fiche ne montre
+GET /medias?filter={"key":"used","val":true}      les autres
+```
+
+Le filtre et le refus décrit plus haut suivent la même règle : un média est utilisé quand une fiche qui existe encore le montre.
+
+> 🚨 Un média qu'aucune fiche ne montre n'est pas toujours inutile. Un PDF partagé avec un collègue, ou une image dont l'adresse publique a été copiée dans un courriel, n'est montré par aucune fiche. Il faut regarder avant de le jeter.
+
+L'application déclare le filtre, et le nombre affiché à côté, dans le modèle de ses médias, avec la collection des liens entre ses fiches et les médias :
+
+```php
+AQL::FILTERS =>
+[
+    MediaProp::USED => fn( array $init , array &$binds , string $docRef ) :string
+        => mediaUsedCondition( 'shop_has_media' , $init , $docRef ) ,
+]
+```
+
+`mediaUsedExpression()` donne seulement la valeur, `true` ou `false`, pour une facette qui compte les deux.
+
 ## Voir aussi
 
 - Sources : [`MediaFolders`](../../src/oihana/medias/MediaFolders.php), [`MediaClosedFolders`](../../src/oihana/medias/MediaClosedFolders.php), [`MediaMover`](../../src/oihana/medias/MediaMover.php), [`MediaPurger`](../../src/oihana/medias/MediaPurger.php), [`MediaFoldersController`](../../src/oihana/medias/controllers/MediaFoldersController.php).

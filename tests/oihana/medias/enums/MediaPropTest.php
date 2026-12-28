@@ -32,6 +32,6 @@ final class MediaPropTest extends TestCase
             static fn( mixed $name ) :bool => is_string( $name ) && !property_exists( MediaObject::class , $name ) && !property_exists( MediaFolder::class , $name )
         ) ;
 
-        $this->assertSame( [ 'PUBLISHED' => 'published' ] , $undeclared , 'the field of a request, that no record holds' ) ;
+        $this->assertSame( [ 'PUBLISHED' => 'published' , 'USED' => 'used' ] , $undeclared , 'what a request gives, that no record holds' ) ;
     }
 }

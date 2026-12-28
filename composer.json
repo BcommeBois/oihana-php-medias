@@ -121,6 +121,8 @@
             "src/oihana/medias/helpers/mediaUnadmittedFormats.php" ,
             "src/oihana/medias/helpers/mediaUnadmittedReasons.php" ,
             "src/oihana/medias/helpers/mediaUploadCapability.php" ,
+            "src/oihana/medias/helpers/mediaUsedCondition.php" ,
+            "src/oihana/medias/helpers/mediaUsedExpression.php" ,
             "src/oihana/medias/helpers/mediaValueCondition.php" ,
             "src/oihana/medias/helpers/mediaZipEntry.php"
         ]

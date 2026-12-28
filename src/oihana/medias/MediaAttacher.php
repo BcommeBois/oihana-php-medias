@@ -1042,6 +1042,9 @@ final readonly class MediaAttacher
      * Returns the links of several media to the resources still there, in one reading. A link whose resource is gone is no
      * use : nothing shows the media there ({@see broken()} reads it).
      *
+     * 🚨 The filter `used` follows the same rule, written in AQL
+     * ({@see \oihana\medias\helpers\mediaUsedExpression()}) : they change together.
+     *
      * @param list<string> $medias The keys of the media.
      *
      * @return list<object> The links, with the fields of {@see self::USE_FIELDS}.

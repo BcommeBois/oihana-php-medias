@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Added
 
+- 2026-12-28 — The media no record shows may be found : the filter `used`, `true` or `false`, and its count. A logo stays in
+  its catalogue when its shop is gone ; until then, one had to open each media to know which ones still serve.
+  - `mediaUsedCondition()` writes the condition of the filter, `mediaUsedExpression()` the value a facet counts. An application
+    declares them in the model of its media, with the collection of its links.
+  - The rule is the one that refuses to throw away a media that is used (`409`, `used`) : a link whose record is gone is no use.
 - 2026-12-28 — A catalogue may keep an image in another type than the one received : a PNG sent as a logo is kept as a WebP. Its
   rule `conversions` lists them, each a `MediaConversion` — the type received (`from`), the type kept (`to`), and how :
   `lossless`, or a `quality`. None by default : a catalogue without it changes nothing.
