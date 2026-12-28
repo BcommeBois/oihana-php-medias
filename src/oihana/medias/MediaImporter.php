@@ -27,13 +27,11 @@ use oihana\medias\enums\MediaProvenance ;
 use oihana\medias\enums\MediaRejection ;
 use oihana\medias\exceptions\MediaRejectedException ;
 use oihana\models\interfaces\ListModel ;
-use oihana\models\interfaces\UpdateManyModel ;
 
 use org\schema\constants\Schema ;
 
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
-use function oihana\core\date\now ;
 use function oihana\core\strings\key ;
 use function oihana\files\deleteDirectory ;
 use function oihana\files\fileChecksum ;
@@ -81,7 +79,7 @@ final readonly class MediaImporter
      * Creates the way in of the archives.
      *
      * @param Catalogues                    $catalogues    The register of the catalogues.
-     * @param ListModel&UpdateManyModel     $medias        The model of the records of the media.
+     * @param ListModel                     $medias        The model of the records of the media.
      * @param MediaFolders                  $folders       The tree of the folders.
      * @param Storages                      $storages      The storages of the media.
      * @param MediaRecorder                 $recorder      The way in of a file.
@@ -94,7 +92,7 @@ final readonly class MediaImporter
     public function __construct
     (
         private Catalogues                $catalogues ,
-        private ListModel&UpdateManyModel $medias ,
+        private ListModel                 $medias ,
         private MediaFolders              $folders ,
         private Storages                  $storages ,
         private MediaRecorder             $recorder ,
@@ -391,8 +389,10 @@ final readonly class MediaImporter
 
         foreach ( $subtitles as $path => $subtitle )
         {
-            $companions[] = $this->subtitler->keep( $catalogue->key , $storage , $path , (string) $subtitle->inLanguage , $subtitle->name )->toArray() ;
+            $companions[] = $this->subtitler->keep( $catalogue->key , $storage , $path , (string) $subtitle->inLanguage , $subtitle->name ) ;
         }
+
+        // The record is written once, whole : what lacked in it after a cut would never be added, the media being there.
 
         $media = $this->recorder->record
         (
@@ -405,32 +405,12 @@ final readonly class MediaImporter
             filename   : $filename ,
             facts      : $entry->facts ,
             thumbnail  : $thumbnail ,
-            examined   : $checked !== null
+            examined   : $checked !== null ,
+            companions : $companions ,
+            published  : $this->isPublished( $catalogue , $entry )
         ) ;
 
-        $media = $this->written( $media , $folders , $folder ) ;
-
-        $changes = [] ;
-
-        if ( $companions !== [] )
-        {
-            $changes[ MediaProp::COMPANIONS ] = [ ...array_map( static fn( MediaCompanion $companion ) :array => $companion->toArray() , MediaCompanion::of( $media ) ) , ...$companions ] ;
-        }
-
-        if ( $this->isPublished( $catalogue , $entry ) && ( $media->{ Schema::DATE_PUBLISHED } ?? null ) === null )
-        {
-            $changes[ Schema::DATE_PUBLISHED  ] = now() ;
-            $changes[ MediaProp::PUBLISHED_BY ] = null ;
-        }
-
-        $key = $media->{ Schema::_KEY } ?? null ;
-
-        if ( $changes !== [] && is_string( $key ) )
-        {
-            $this->medias->updateMany( [ Arango::DOCUMENTS => [ $key => $changes ] , Arango::TOUCH => false ] ) ;
-        }
-
-        return $media ;
+        return $this->written( $media , $folders , $folder ) ;
     }
 
     /**

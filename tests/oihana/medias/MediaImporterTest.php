@@ -12,6 +12,7 @@ use GuzzleHttp\Psr7\Response ;
 use Imagick ;
 use ImagickPixel ;
 use LogicException ;
+use RuntimeException ;
 
 use oihana\files\storage\DiskStorage ;
 use oihana\medias\Catalogue ;
@@ -24,6 +25,7 @@ use oihana\medias\enums\MediaDuplicates ;
 use oihana\medias\enums\MediaScanVerdict ;
 use oihana\medias\exceptions\MediaRejectedException ;
 use oihana\medias\MediaAttacher ;
+use oihana\medias\MediaCompanion ;
 use oihana\medias\MediaConversion ;
 use oihana\medias\MediaExporter ;
 use oihana\medias\MediaFileExaminer ;
@@ -152,7 +154,7 @@ final class MediaImporterTest extends TestCase
     /**
      * The way in, over the records of the test — or over others, as the importer reads them and as the way in of a file writes them.
      */
-    private function importer( bool $embeds = true , bool $linked = true , ( ListModel&UpdateManyModel )|null $medias = null , ( InsertModel&ListModel )|null $records = null ) :MediaImporter
+    private function importer( bool $embeds = true , bool $linked = true , ?ListModel $medias = null , ( InsertModel&ListModel )|null $records = null ) :MediaImporter
     {
         $catalogues  = $this->catalogues() ;
         $storages    = new Storages( [ 'disk' => $this->storage ] ) ;
@@ -438,6 +440,82 @@ final class MediaImporterTest extends TestCase
         $this->assertSame( [ '0:medias/1' ] , $this->links->order( 'shows/811' , 'image' ) ) ;
     }
 
+    /**
+     * 🚨 A media there is never changed by an import run again : what the first run did not write of it would be lost, and the
+     * account would say that all went well.
+     */
+    public function testAMediaIsWholeWhenTheBaseGoesAwayRightAfterItsRecord() :void
+    {
+        $this->rules = [ 'public' => true ] ;
+
+        [ $film , $contents ] = self::film() ;
+
+        $file = self::archive( $this->directory . '/posters.zip' , [ 'medias' => [ $film , self::told( 'one' , 'One' ) ] ] , [ ...$contents , 'one' ] ) ;
+        $base = self::baseThatGoesAway( $this->medias ) ;
+
+        try
+        {
+            $this->importer( medias : $base , records : $base )->import( $file , apply : true ) ;
+            $this->fail( 'the import is cut' ) ;
+        }
+        catch ( RuntimeException $exception )
+        {
+            $this->assertSame( 'The base does not answer.' , $exception->getMessage() ) ;
+        }
+
+        $this->assertCount( 1 , $this->medias->records , 'the base took one write' ) ;
+
+        $done = $this->importer()->import( $file , apply : true ) ;
+
+        $this->assertEquals( new MediaImport( 'posters' , true , medias : 1 , present : 1 ) , $done ) ;
+        $this->assertSame( [ 'thumbnail' , 'subtitle' ] , array_column( MediaCompanion::of( (object) $this->medias->records[ 0 ] ) , 'role' ) ) ;
+        $this->assertNotNull( $this->medias->records[ 0 ][ 'datePublished' ] ?? null ) ;
+    }
+
+    /**
+     * A base that takes one write, whatever it is, then answers no more.
+     */
+    private static function baseThatGoesAway( MediaRecordsModel $records ) :InsertModel&ListModel&UpdateManyModel
+    {
+        return new class( $records ) implements InsertModel , ListModel , UpdateManyModel
+        {
+            public function __construct( private readonly MediaRecordsModel $records )
+            {
+            }
+
+            private bool $gone = false ;
+
+            public function insert( array $init = [] ) :mixed
+            {
+                $this->write() ;
+
+                return $this->records->insert( $init ) ;
+            }
+
+            public function list( array $init = [] ) :array
+            {
+                return $this->records->list( $init ) ;
+            }
+
+            public function updateMany( array $init = [] ) :array
+            {
+                $this->write() ;
+
+                return $this->records->updateMany( $init ) ;
+            }
+
+            private function write() :void
+            {
+                if ( $this->gone )
+                {
+                    throw new RuntimeException( 'The base does not answer.' ) ;
+                }
+
+                $this->gone = true ;
+            }
+        } ;
+    }
+
     public function testTheSameFileTwiceEntersTwiceWhereTheCatalogueTakesIt() :void
     {
         $medias = [ self::told( 'one' , 'One' ) , self::told( 'one' , 'Copy' ) , self::told( 'one' , 'Third' ) ] ;
@@ -497,7 +575,7 @@ final class MediaImporterTest extends TestCase
     {
         $this->import( [ self::told( 'one' , 'One' ) ] , [ 'one' ] ) ;
 
-        $medias = $this->createStubForIntersectionOfInterfaces( [ ListModel::class , UpdateManyModel::class ] ) ;
+        $medias = $this->createStub( ListModel::class ) ;
 
         $medias->method( 'list' )->willReturnCallback( fn( array $init = [] ) :array => [ null , 'one' , ...$this->medias->list( $init ) ] ) ;
 
@@ -772,7 +850,8 @@ final class MediaImporterTest extends TestCase
         $this->assertSame( [ 'fr' , 'Pour tous' , hash( 'sha256' , self::VTT ) ] , [ $companions[ 1 ][ 'inLanguage' ] , $companions[ 1 ][ 'name' ] , $companions[ 1 ][ 'sha256' ] ] ) ;
         $this->assertTrue( $this->storage->has( hash( 'sha256' , self::VTT ) ) ) ;
         $this->assertTrue( $this->storage->has( (string) $companions[ 0 ][ 'sha256' ] ) ) ;
-        $this->assertFalse( $this->medias->manies[ count( $this->medias->manies ) - 1 ][ 'touch' ] ?? null , 'nobody edited it' ) ;
+        $this->assertSame( [] , $this->medias->manies , 'it is written once' ) ;
+        $this->assertNull( $record[ 'modified' ] ?? null , 'nobody edited it' ) ;
     }
 
     public function testAVideoWhoseSubtitlesCannotBeUsedStaysOut() :void

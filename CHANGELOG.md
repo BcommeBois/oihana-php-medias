@@ -85,6 +85,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-28 — A media of an archive is written whole (`MediaImporter`). Its record was written first, its subtitles and its
+  publication after : an import cut between the two left a film without them, and the import run again never added them, the film
+  being there.
+  - `MediaRecorder::record()` takes `companions`, the files stored already that go with the media, and `published`, to publish it
+    as it enters. Without them, nothing changes.
+  - `MediaImporter` only reads the model of the media : it asks a `ListModel`, and no longer an `UpdateManyModel`.
+  - A media an earlier import left incomplete stays so : put in the trash, it enters again with the next import.
 - 2026-12-28 — `GET /medias?admitted=false` lists a media whose record holds no type, or no name of its site
   (`mediaAdmissionCondition()`). It was counted among those the catalogue no longer takes, and listed among those it takes. The
   way in always writes a type : only a record written by hand is concerned.

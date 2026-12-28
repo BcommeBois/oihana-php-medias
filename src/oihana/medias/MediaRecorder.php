@@ -94,8 +94,8 @@ use function oihana\medias\helpers\mediaPhotoFields ;
  * is left out. The file stored keeps them all, as it came — but one written in another type, that has none.
  *
  * **The file first, the record after** : a stored file without a record is harmless — a diagnostic finds it —,
- * a record without a file would be a loss. The file given is neither moved nor removed : the caller created it,
- * the caller removes it.
+ * a record without a file would be a loss. The record is written once, with all it holds : a base that goes away leaves
+ * no record that lacks a part. The file given is neither moved nor removed : the caller created it, the caller removes it.
  *
  * ```php
  * $media = $recorder->record
@@ -332,6 +332,8 @@ final class MediaRecorder
      * @param MediaFacts|null           $facts      What the sender tells of the file, that the library does not measure ; what tells nothing of its type is left aside. A record the rule `reuse` returns stays as it is.
      * @param string|null               $thumbnail  The path of the picture that shows a file that is not an image ({@see MediaThumbnailer}) ; left aside for an image, and for a record the rule `reuse` returns.
      * @param bool                      $examined   Whether the antivirus has examined the file already : it is not asked again. Never what the sender says.
+     * @param list<MediaCompanion>      $companions The files that go with it, stored already, as the subtitles of a video ({@see MediaSubtitler::keep()}) : they follow its picture. Left aside for a record the rule `reuse` returns.
+     * @param bool                      $published  Whether it is published as it enters, by nobody ; the caller judged that it may be. A catalogue that publishes its files at once does it by itself.
      *
      * @return mixed The record written — or, with the rule `reuse`, the record that already held the file.
      *
@@ -356,7 +358,9 @@ final class MediaRecorder
         array       $mimeTypes  = [] ,
         ?MediaFacts $facts      = null ,
         ?string     $thumbnail  = null ,
-        bool        $examined   = false
+        bool        $examined   = false ,
+        array       $companions = [] ,
+        bool        $published  = false
     )
     :mixed
     {
@@ -403,7 +407,10 @@ final class MediaRecorder
 
             $this->assertRoom( $rules , $storageKey , $entry , $this->alerter ) ;
 
-            $companion = $thumbnail === null || mediaHasPixels( $entry->mimeType ) ? null : $this->thumbnailer->keep( $catalogue , $storageKey , $thumbnail ) ;
+            if ( $thumbnail !== null && !mediaHasPixels( $entry->mimeType ) )
+            {
+                $companions = [ $this->thumbnailer->keep( $catalogue , $storageKey , $thumbnail ) , ...$companions ] ;
+            }
 
             $storage->put( $entry->sha256 , $stored ) ;
 
@@ -430,9 +437,9 @@ final class MediaRecorder
                 $record[ Schema::NAME ] = mediaConvertedName( $record[ Schema::NAME ] , $entry->from , $entry->mimeType ) ;
             }
 
-            if ( $companion !== null )
+            if ( $companions !== [] )
             {
-                $record[ MediaProp::COMPANIONS ] = [ $companion->toArray() ] ;
+                $record[ MediaProp::COMPANIONS ] = array_map( static fn( MediaCompanion $companion ) :array => $companion->toArray() , $companions ) ;
             }
 
             if ( $entry->dimensions !== null )
@@ -448,6 +455,12 @@ final class MediaRecorder
             if ( $provenance !== MediaProvenance::DEPOSITED )
             {
                 $record = [ ...$record , ...mediaAutoPublication( $rules , $record , $fields[ Schema::AUTHOR ] ?? null , $now ) ] ;
+            }
+
+            if ( $published && !isset( $record[ Schema::DATE_PUBLISHED ] ) )
+            {
+                $record[ Schema::DATE_PUBLISHED  ] = $now ;
+                $record[ MediaProp::PUBLISHED_BY ] = null ;
             }
 
             return $this->model->insert( [ Arango::DOC => $record ] ) ;

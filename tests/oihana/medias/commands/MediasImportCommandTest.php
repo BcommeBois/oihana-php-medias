@@ -17,8 +17,8 @@ use oihana\medias\MediaImporter ;
 use oihana\medias\MediaRecorder ;
 use oihana\medias\MediaSubtitler ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
-use oihana\models\interfaces\UpdateManyModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
@@ -78,11 +78,11 @@ final class MediasImportCommandTest extends TestCase
     /**
      * The command, its traces kept in {@see self::$traces}.
      *
-     * @param array<string, mixed>             $init    More options of the command.
-     * @param MediaFoldersModel                $folders The folders.
-     * @param (ListModel&UpdateManyModel)|null $records The records the import reads and completes ; those of the media by default.
+     * @param array<string, mixed>         $init    More options of the command.
+     * @param MediaFoldersModel            $folders The folders.
+     * @param (InsertModel&ListModel)|null $records The records the way in writes ; those of the media by default.
      */
-    private function tester( array $init = [] , MediaFoldersModel $folders = new MediaFoldersModel() , ( ListModel&UpdateManyModel )|null $records = null ) :CommandTester
+    private function tester( array $init = [] , MediaFoldersModel $folders = new MediaFoldersModel() , ( InsertModel&ListModel )|null $records = null ) :CommandTester
     {
         $catalogues = new Catalogues
         ([
@@ -104,10 +104,10 @@ final class MediasImportCommandTest extends TestCase
                     MediasImportCommand::IMPORTER         => new MediaImporter
                     (
                         $catalogues ,
-                        $records ?? $this->medias ,
+                        $this->medias ,
                         new MediaFolders( $folders , $this->medias ) ,
                         $storages ,
-                        new MediaRecorder( $catalogues , $storages , $this->medias ) ,
+                        new MediaRecorder( $catalogues , $storages , $records ?? $this->medias ) ,
                         new MediaSubtitler( $storages )
                     ) ,
                     ...$init ,
@@ -230,10 +230,10 @@ final class MediasImportCommandTest extends TestCase
     #[DataProvider( 'cuts' )]
     public function testAnImportCutOnTheWayLeavesItsTrace( Throwable $cut ) :void
     {
-        $records = $this->createStubForIntersectionOfInterfaces( [ ListModel::class , UpdateManyModel::class ] ) ;
+        $records = $this->createStubForIntersectionOfInterfaces( [ InsertModel::class , ListModel::class ] ) ;
 
-        $records->method( 'list' )->willReturn( [] ) ;
-        $records->method( 'updateMany' )->willThrowException( $cut ) ;
+        $records->method( 'list'   )->willReturnCallback( $this->medias->list( ... ) ) ;
+        $records->method( 'insert' )->willReturnCallback( fn( array $init = [] ) :mixed => $this->medias->records === [] ? $this->medias->insert( $init ) : throw $cut ) ;
 
         $tester = $this->tester( records : $records ) ;
         $thrown = null ;

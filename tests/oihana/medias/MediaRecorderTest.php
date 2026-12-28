@@ -12,6 +12,7 @@ use oihana\files\exceptions\FileException ;
 use oihana\files\storage\DiskStorage ;
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
+use oihana\medias\enums\MediaCompanionRole ;
 use oihana\medias\enums\MediaConfig ;
 use oihana\medias\enums\MediaDuplicates ;
 use oihana\medias\enums\MediaNature ;
@@ -22,6 +23,7 @@ use oihana\medias\enums\MediaProvenance ;
 use oihana\medias\enums\MediaRejection ;
 use oihana\medias\enums\MediaSource ;
 use oihana\medias\exceptions\MediaRejectedException ;
+use oihana\medias\MediaCompanion ;
 use oihana\medias\MediaFacts ;
 use oihana\medias\MediaRecorder ;
 use oihana\medias\MediaTypes ;
@@ -1030,7 +1032,7 @@ final class MediaRecorderTest extends TestCase
      *
      * @return array{0: mixed, 1: mixed}
      */
-    private function publishedAtOnce( string $provenance , array $fields = [] ) :array
+    private function publishedAtOnce( string $provenance , array $fields = [] , bool $published = false ) :array
     {
         $recorder = new MediaRecorder
         (
@@ -1040,7 +1042,7 @@ final class MediaRecorderTest extends TestCase
             fn() => self::NOW
         ) ;
 
-        $media = $recorder->record( 'leaflets' , $this->pdf() , $provenance , $fields ) ;
+        $media = $recorder->record( 'leaflets' , $this->pdf() , $provenance , $fields , published : $published ) ;
 
         $this->assertIsObject( $media ) ;
 
@@ -1065,6 +1067,39 @@ final class MediaRecorderTest extends TestCase
     {
         $this->assertSame( [ null , null ] , $this->publishedAtOnce( MediaProvenance::UPLOADED , [ MediaProp::CLOSED_IN => '100'        ] ) , 'a closed folder' ) ;
         $this->assertSame( [ null , null ] , $this->publishedAtOnce( MediaProvenance::UPLOADED , [ Schema::EXPIRES      => '2001-01-01' ] ) , 'its rights have ended' ) ;
+    }
+
+    public function testAFileTheCallerPublishesIsPublishedByNobody() :void
+    {
+        $media = $this->recorder()->record( 'datasheets' , $this->pdf() , MediaProvenance::UPLOADED , [ Schema::AUTHOR => '73012' ] , published : true ) ;
+
+        $this->assertIsObject( $media ) ;
+        $this->assertSame( self::NOW , $media->{ Schema::DATE_PUBLISHED } ) ;
+        $this->assertNull( $media->{ MediaProp::PUBLISHED_BY } ?? null ) ;
+    }
+
+    /**
+     * What the catalogue publishes at once is its author's, whatever the caller asks.
+     */
+    public function testACatalogueThatPublishesAtOnceKeepsItsAuthor() :void
+    {
+        $this->assertSame( [ self::NOW , '73012' ] , $this->publishedAtOnce( MediaProvenance::UPLOADED , [ Schema::AUTHOR => '73012' ] , published : true ) ) ;
+        $this->assertSame( [ self::NOW , null    ] , $this->publishedAtOnce( MediaProvenance::DEPOSITED , [ Schema::AUTHOR => '73012' ] , published : true ) , 'a person published it elsewhere' ) ;
+    }
+
+    public function testTheFilesThatGoWithAMediaFollowItsPicture() :void
+    {
+        $subtitles = new MediaCompanion( MediaCompanionRole::SUBTITLE , hash( 'sha256' , 'hello' ) , 'text/vtt' , 5 , inLanguage : 'fr' , name : 'French' ) ;
+
+        $this->recorder()->record( 'datasheets' , $this->pdf() , MediaProvenance::UPLOADED , thumbnail : $this->png() , companions : [ $subtitles ] ) ;
+        $this->recorder()->record( 'datasheets' , $this->pdf() , MediaProvenance::UPLOADED , companions : [ $subtitles ] ) ;
+
+        $both = $this->model->records[ 0 ][ MediaProp::COMPANIONS ] ;
+
+        $this->assertIsArray( $both ) ;
+        $this->assertSame( [ MediaCompanionRole::THUMBNAIL , MediaCompanionRole::SUBTITLE ] , array_column( $both , 'role' ) ) ;
+        $this->assertSame( $subtitles->toArray() , $both[ 1 ] ) ;
+        $this->assertSame( [ $subtitles->toArray() ] , $this->model->records[ 1 ][ MediaProp::COMPANIONS ] ) ;
     }
 
     public function testACallerNeverTellsThePublication() :void
