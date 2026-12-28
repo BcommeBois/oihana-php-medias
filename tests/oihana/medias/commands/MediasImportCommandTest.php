@@ -3,20 +3,25 @@
 namespace tests\oihana\medias\commands ;
 
 use InvalidArgumentException ;
+use RuntimeException ;
+use Throwable ;
 
-use oihana\arango\enums\Arango ;
-use oihana\arango\models\Documents ;
+use oihana\files\exceptions\DirectoryException ;
 use oihana\files\storage\DiskStorage ;
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\commands\MediasImportCommand ;
+use oihana\medias\enums\MediaTraceOutcome ;
 use oihana\medias\MediaFolders ;
 use oihana\medias\MediaImporter ;
 use oihana\medias\MediaRecorder ;
 use oihana\medias\MediaSubtitler ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateManyModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
 use Symfony\Component\Console\Output\OutputInterface ;
@@ -41,7 +46,8 @@ use function oihana\files\deleteDirectory ;
 final class MediasImportCommandTest extends TestCase
 {
     use MediaArchiveFixtureTrait ,
-        TraceAssertionTrait      ;
+        TraceAssertionTrait      ,
+        TraceJournalTrait        ;
 
     private string $directory ;
 
@@ -72,9 +78,11 @@ final class MediasImportCommandTest extends TestCase
     /**
      * The command, its traces kept in {@see self::$traces}.
      *
-     * @param array<string, mixed> $init More options of the command.
+     * @param array<string, mixed>             $init    More options of the command.
+     * @param MediaFoldersModel                $folders The folders.
+     * @param (ListModel&UpdateManyModel)|null $records The records the import reads and completes ; those of the media by default.
      */
-    private function tester( array $init = [] ) :CommandTester
+    private function tester( array $init = [] , MediaFoldersModel $folders = new MediaFoldersModel() , ( ListModel&UpdateManyModel )|null $records = null ) :CommandTester
     {
         $catalogues = new Catalogues
         ([
@@ -83,13 +91,7 @@ final class MediasImportCommandTest extends TestCase
         ]) ;
 
         $storages = new Storages( [ 'disk' => new DiskStorage( $this->directory . '/files' ) ] ) ;
-        $audit    = $this->createStub( Documents::class ) ;
-
-        $audit->method( 'insert' )->willReturnCallback( function( array $init ) :object
-        {
-            $this->traces[] = $init[ Arango::DOC ] ;
-            return (object) [] ;
-        }) ;
+        $audit    = $this->journal( $this->traces ) ;
 
         return new CommandTester
         (
@@ -102,8 +104,8 @@ final class MediasImportCommandTest extends TestCase
                     MediasImportCommand::IMPORTER         => new MediaImporter
                     (
                         $catalogues ,
-                        $this->medias ,
-                        new MediaFolders( new MediaFoldersModel() , $this->medias ) ,
+                        $records ?? $this->medias ,
+                        new MediaFolders( $folders , $this->medias ) ,
                         $storages ,
                         new MediaRecorder( $catalogues , $storages , $this->medias ) ,
                         new MediaSubtitler( $storages )
@@ -173,12 +175,86 @@ final class MediasImportCommandTest extends TestCase
             [ 'file' => 'posters.zip' , 'medias' => 2 , 'present' => 0 , 'published' => 1 , 'folders' => 1 , 'links' => 0 , 'refused' => 0 , 'kept' => 0 , 'lost' => 0 , 'unlinked' => 1 ] ,
             (array) $trace[ 'result' ]
         ) ;
+        $this->assertSame( MediaTraceOutcome::SUCCESS , $trace[ 'outcome' ] ) ;
 
         $tester = $this->tester() ;
 
         $this->assertSame( 0 , $tester->execute( [ 'file' => $file , '--yes' => true ] ) ) ;
         $this->assertStringContainsString( '2 media are already there' , $tester->getDisplay() ) ;
-        $this->assertCount( 1 , $this->traces , 'nothing was written' ) ;
+        $this->assertCount( 2 , $this->traces , 'it ran, and brought nothing' ) ;
+        $this->assertSame( [ 'success' , 0 , 2 ] , self::end( $this->traces[ 1 ] ) ) ;
+    }
+
+    /**
+     * How a trace ends : its outcome, the media that entered, those that were there.
+     *
+     * @return array{mixed, mixed, mixed}
+     */
+    private static function end( mixed $trace ) :array
+    {
+        $trace  = (array) $trace ;
+        $result = (array) ( $trace[ 'result' ] ?? [] ) ;
+
+        return [ $trace[ 'outcome' ] ?? null , $result[ 'medias' ] ?? null , $result[ 'present' ] ?? null ] ;
+    }
+
+    /**
+     * The trace is there before the first folder and the first media : an import cut on the way leaves it.
+     */
+    public function testTheTraceIsOpenedBeforeAnythingIsWritten() :void
+    {
+        $folders = new MediaFoldersModel() ;
+        $seen    = [] ;
+        $state   = fn() :array => [ count( $folders->folders ) , count( $this->medias->records ) ] ;
+
+        $this->tester( [ MediasImportCommand::AUDIT_LOGS_MODEL => $this->witness( $state , $seen ) ] , $folders )->execute( [ 'file' => $this->file() , '--yes' => true ] ) ;
+
+        $this->assertSame( [ [ 0 , 0 ] ] , $seen ) ;
+        $this->assertSame( [ 1 , 2 ] , $state() ) ;
+    }
+
+    /**
+     * What stops an import : an error the command tells, and one it does not know.
+     *
+     * @return array<string, array{Throwable}>
+     */
+    public static function cuts() :array
+    {
+        return
+        [
+            'told'    => [ new DirectoryException( 'The disk is gone.' ) ] ,
+            'unknown' => [ new RuntimeException( 'The base is gone.' ) ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'cuts' )]
+    public function testAnImportCutOnTheWayLeavesItsTrace( Throwable $cut ) :void
+    {
+        $records = $this->createStubForIntersectionOfInterfaces( [ ListModel::class , UpdateManyModel::class ] ) ;
+
+        $records->method( 'list' )->willReturn( [] ) ;
+        $records->method( 'updateMany' )->willThrowException( $cut ) ;
+
+        $tester = $this->tester( records : $records ) ;
+        $thrown = null ;
+
+        try
+        {
+            $this->assertSame( 1 , $tester->execute( [ 'file' => $this->file() , '--yes' => true ] ) ) ;
+            $this->assertStringContainsString( $cut->getMessage() , $tester->getDisplay() ) ;
+        }
+        catch ( RuntimeException $thrown )
+        {
+        }
+
+        $this->assertSame( $cut instanceof DirectoryException ? null : $cut , $thrown , 'an unknown error goes on' ) ;
+        $this->assertCount( 1 , $this->medias->records , 'the media that entered stays' ) ;
+        $this->assertCount( 1 , $this->traces ) ;
+
+        $trace = (array) $this->traces[ 0 ] ;
+
+        $this->assertSame( [ 'medias.import' , 'posters' , 'failure' , $cut->getMessage() ] , [ $trace[ 'event' ] , $trace[ 'resourceId' ] , $trace[ 'outcome' ] , $trace[ 'errorMessage' ] ?? null ] ) ;
+        $this->assertSame( [ 'file' => 'posters.zip' ] , (array) $trace[ 'result' ] ) ;
     }
 
     public function testAnotherCatalogueIsNamed() :void

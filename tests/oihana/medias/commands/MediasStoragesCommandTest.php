@@ -4,8 +4,6 @@ namespace tests\oihana\medias\commands ;
 
 use InvalidArgumentException ;
 
-use oihana\arango\enums\Arango ;
-use oihana\arango\models\Documents ;
 use oihana\files\storage\DiskStorage ;
 use oihana\files\storage\Storage ;
 use oihana\files\storage\StorageInventory ;
@@ -15,6 +13,7 @@ use oihana\medias\commands\MediasStoragesCommand ;
 use oihana\medias\enums\MediaNature ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaStorageDriver ;
+use oihana\medias\enums\MediaTraceOutcome ;
 use oihana\medias\MediaStorageMover ;
 use oihana\medias\MediaStorages ;
 use oihana\medias\Storages ;
@@ -50,7 +49,8 @@ use function oihana\files\formatFileSize ;
 #[CoversClass( MediasStoragesCommand::class )]
 final class MediasStoragesCommandTest extends TestCase
 {
-    use TraceAssertionTrait ;
+    use TraceAssertionTrait ,
+        TraceJournalTrait   ;
 
     private string $directory ;
 
@@ -102,13 +102,7 @@ final class MediasStoragesCommandTest extends TestCase
      */
     private function tester( ?MediaStorages $storages = null , array $init = [] ) :CommandTester
     {
-        $audit = $this->createStub( Documents::class ) ;
-
-        $audit->method( 'insert' )->willReturnCallback( function( array $init ) :object
-        {
-            $this->traces[] = $init[ Arango::DOC ] ;
-            return (object) [ Schema::_KEY => (string) count( $this->traces ) ] ;
-        }) ;
+        $audit = $this->journal( $this->traces ) ;
 
         return new CommandTester
         (
@@ -687,6 +681,20 @@ final class MediasStoragesCommandTest extends TestCase
         $this->assertSame( AuditActionType::UPDATE , $this->traces[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
         $this->assertSame( 'disk' , $this->traces[ 0 ][ Oihana::RESOURCE_ID ] ) ;
         $this->assertSame( 1 , $this->traces[ 0 ][ Schema::RESULT ]->changed ) ;
+        $this->assertSame( MediaTraceOutcome::SUCCESS , $this->traces[ 0 ][ Oihana::OUTCOME ] ) ;
+    }
+
+    public function testMoveOpensItsTraceBeforeTheFirstFile() :void
+    {
+        [ $mover , $model ] = $this->mover() ;
+
+        $seen  = [] ;
+        $state = static fn() :mixed => $model->records[ 'p1' ][ MediaProp::STORAGE ] ;
+        $init  = [ MediasStoragesCommand::MOVER => $mover , MediasStoragesCommand::AUDIT_LOGS_MODEL => $this->witness( $state , $seen ) ] ;
+
+        $this->tester( init : $init )->execute( [ 'action' => 'move' , 'key' => 'disk' , '--to' => 'archive' , '--yes' => true ] ) ;
+
+        $this->assertSame( [ [ 'disk' ] , 'archive' ] , [ $seen , $state() ] ) ;
     }
 
     public function testMoveTellsTheFilesThatAreMissingAndMovesTheOthers() :void
@@ -759,6 +767,8 @@ final class MediasStoragesCommandTest extends TestCase
         $this->assertSame( 'disk' , $model->records[ 'p1' ][ MediaProp::STORAGE ] ) ;
         $this->assertTrue( $source->has( $sha256 ) ) ;
         $this->assertCount( 1 , $this->traces ) ;
+        $this->assertSame( MediaTraceOutcome::FAILURE , $this->traces[ 0 ][ Oihana::OUTCOME ] , 'it did not go to its end' ) ;
+        $this->assertTrue( $this->traces[ 0 ][ Schema::RESULT ]->stopped ) ;
     }
 
     public function testMoveWaitsForTheOneThatRuns() :void

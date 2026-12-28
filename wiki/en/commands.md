@@ -112,6 +112,16 @@ MediasCataloguesCommand::AUDIT_LOGS_MODEL => 'models:audit' , // the model of th
 MediasCataloguesCommand::PURGE_AFTER      => 1825 ,           // five years, in days
 ```
 
+Five changes may take long : importing an archive, moving the files of a storage, throwing a catalogue away, destroying a catalogue, destroying a property. Their trace is written **before** the first change, then completed at the end. Its field `outcome` tells how far the work went :
+
+| `outcome` | Meaning |
+|:--|:--|
+| `started` | The work started. When the command no longer runs, it was cut |
+| `success` | It went to its end. `result` gives the counts |
+| `failure` | It stopped before its end. `errorMessage` tells why, when an error stopped it |
+
+An import that refuses a few files goes to its end : its trace says `success`, and `result` counts the refusals.
+
 With `PURGE_AFTER`, a trace carries the date it is removed, `purgeAt`. An ArangoDB TTL index on that field, made by the application, removes it that day. Without this option, or with `0`, a trace is kept for ever.
 
 ## See also

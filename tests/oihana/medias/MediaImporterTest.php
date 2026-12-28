@@ -281,6 +281,50 @@ final class MediaImporterTest extends TestCase
         $this->assertFalse( $told->isEmpty() ) ;
     }
 
+    /**
+     * Whoever imports is told once that the import starts, and nothing is written yet ; a run that tells starts nothing.
+     */
+    public function testAnImportTellsThatItStartsBeforeItWrites() :void
+    {
+        $file     = self::archive( $this->directory . '/posters.zip' , [ 'medias' => [ self::told( 'one' , 'One' , [ 'folder' => [ 'Shows' ] ] ) ] , 'folders' => [ [ 'path' => [ 'Shows' ] ] ] ] , [ 'one' ] ) ;
+        $importer = $this->importer() ;
+        $before   = $this->state() ;
+        $started  = [] ;
+
+        $starts = function( string $catalogue ) use ( &$started ) :void
+        {
+            $started[] = [ $catalogue , $this->state() ] ;
+        } ;
+
+        $importer->import( $file , starts : $starts ) ;
+
+        $this->assertSame( [] , $started ) ;
+
+        $importer->import( $file , apply : true , starts : $starts ) ;
+
+        $this->assertSame( [ [ 'posters' , $before ] ] , $started ) ;
+        $this->assertNotSame( $before , $this->state() ) ;
+    }
+
+    /**
+     * The catalogue is not there : nothing starts.
+     */
+    public function testAnImportThatCannotStartTellsNothing() :void
+    {
+        $file    = self::archive( $this->directory . '/posters.zip' , [ 'medias' => [ self::told( 'one' , 'One' ) ] ] , [ 'one' ] ) ;
+        $started = [] ;
+
+        try
+        {
+            $this->importer()->import( $file , 'unknown' , true , static function( string $catalogue ) use ( &$started ) :void { $started[] = $catalogue ; } ) ;
+            $this->fail( 'the catalogue is not there' ) ;
+        }
+        catch ( MediaRejectedException )
+        {
+            $this->assertSame( [] , $started ) ;
+        }
+    }
+
     public function testAMediaEntersWithWhatItsRecordTold() :void
     {
         $this->import

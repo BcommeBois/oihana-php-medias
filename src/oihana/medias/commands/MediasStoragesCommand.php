@@ -1059,7 +1059,7 @@ class MediasStoragesCommand extends Kernel
     /**
      * Moves the files of the records of a storage to another one. Without `--yes`, tells what would move, whether it
      * fits in the target, and writes nothing. With `--yes`, takes the lock of the moves of the instance, then moves the
-     * files one by one ({@see MediaStorageMover::move()}), and leaves one trace in the audit.
+     * files one by one ({@see MediaStorageMover::move()}), and leaves one trace in the audit, opened before the first.
      *
      * @throws BindException                If a bind variable is already bound to another value.
      * @throws InvalidArgumentException     When the command moves no file, the target is not given, or a storage or a
@@ -1110,7 +1110,16 @@ class MediasStoragesCommand extends Kernel
         try
         {
             $bar  = $io->createProgressBar( $plan->files ) ;
-            $done = $mover->move( $key , $to , $catalogues , (bool) $input->getOption( self::OPTION_KEEP ) , static fn() => $bar->advance() ) ;
+            $done = $this->traced
+            (
+                self::ACTION_MOVE ,
+                AuditActionType::UPDATE ,
+                $key ,
+                $plan ,
+                static fn() :MediaStorageMove => $mover->move( $key , $to , $catalogues , (bool) $input->getOption( self::OPTION_KEEP ) , static fn() => $bar->advance() ) ,
+                static fn( MediaStorageMove $done ) :MediaStorageMove => $done ,
+                static fn( MediaStorageMove $done ) :bool => !$done->stopped
+            ) ;
 
             $bar->finish() ;
             $io->newLine( 2 ) ;
@@ -1119,8 +1128,6 @@ class MediasStoragesCommand extends Kernel
         {
             $this->unlock() ;
         }
-
-        $this->trace( self::ACTION_MOVE , AuditActionType::UPDATE , $key , $plan , $done ) ;
 
         if ( $done->failures !== [] )
         {

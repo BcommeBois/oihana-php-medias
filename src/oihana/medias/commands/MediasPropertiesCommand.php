@@ -459,9 +459,16 @@ class MediasPropertiesCommand extends Kernel
         }
 
         $before    = $this->properties->find( $key ) ;
-        $destroyed = $this->destroyer->destroy( $key , $file ) ?? $plan ;
-
-        $this->trace( self::ACTION_DESTROY , AuditActionType::DELETE , $key , $before , (object) [ ...$destroyed , self::OPTION_BACKUP => $file ] ) ;
+        $destroyer = $this->destroyer ;
+        $destroyed = $this->traced
+        (
+            self::ACTION_DESTROY ,
+            AuditActionType::DELETE ,
+            $key ,
+            $before ,
+            static fn() :array => $destroyer->destroy( $key , $file ) ?? $plan ,
+            static fn( array $destroyed ) :object => (object) [ ...$destroyed , self::OPTION_BACKUP => $file ]
+        ) ;
 
         $io->success( sprintf
         (

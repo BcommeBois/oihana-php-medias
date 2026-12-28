@@ -4,8 +4,6 @@ namespace tests\oihana\medias\commands ;
 
 use InvalidArgumentException ;
 
-use oihana\arango\enums\Arango ;
-use oihana\arango\models\Documents ;
 use oihana\arango\models\Edges ;
 use oihana\exceptions\http\Error409 ;
 use oihana\files\storage\DiskStorage ;
@@ -22,6 +20,7 @@ use oihana\medias\enums\MediaPhotoRule ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaPropertyField ;
 use oihana\medias\enums\MediaRejection ;
+use oihana\medias\enums\MediaTraceOutcome ;
 use oihana\medias\MediaAttacher ;
 use oihana\medias\MediaCatalogueDestroyer ;
 use oihana\medias\MediaCatalogueProperties ;
@@ -74,7 +73,8 @@ use function oihana\files\formatFileSize ;
 #[CoversClass( MediasCataloguesCommand::class )]
 final class MediasCataloguesCommandTest extends TestCase
 {
-    use TraceAssertionTrait ;
+    use TraceAssertionTrait ,
+        TraceJournalTrait   ;
 
     private MediaCatalogues $catalogues ;
 
@@ -196,13 +196,7 @@ final class MediasCataloguesCommandTest extends TestCase
      */
     private function command( array $input , array $answers = [] , bool $interactive = true , array $init = [] ) :CommandTester
     {
-        $audit = $this->createStub( Documents::class ) ;
-
-        $audit->method( 'insert' )->willReturnCallback( function( array $init ) :object
-        {
-            $this->traces[] = $init[ Arango::DOC ] ;
-            return (object) [ Schema::_KEY => (string) count( $this->traces ) ] ;
-        }) ;
+        $audit = $this->journal( $this->traces ) ;
 
         $rights = new MediaCatalogueRights
         (
@@ -904,6 +898,39 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertFalse( $this->model->documents[ 'notes' ][ Schema::ACTIVE ] ) ;
         $this->assertSame( [ 'medias.catalogues.trash' ] , array_column( $this->traces , 'event' ) ) ;
         $this->assertSame( 1 , $this->traces[ 0 ][ Schema::RESULT ]->media ) ;
+        $this->assertSame( MediaTraceOutcome::SUCCESS , $this->traces[ 0 ][ Oihana::OUTCOME ] ) ;
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, array{int, bool, bool}}>
+     */
+    public static function long() :array
+    {
+        return
+        [
+            'trash'         => [ [ 'action' => 'trash'   ]                   , [ 2 , true  , true  ] ] ,
+            'destroy --now' => [ [ 'action' => 'destroy' , '--now' => true ] , [ 0 , false , false ] ] ,
+        ] ;
+    }
+
+    /**
+     * The trace is there before the first media leaves : a change cut on the way leaves it.
+     *
+     * @param array<string, mixed>   $input The action.
+     * @param array{int, bool, bool} $after The media there, whether the first is in the trash, whether the catalogue is there.
+     */
+    #[DataProvider( 'long' )]
+    public function testALongChangeOpensItsTraceBeforeTheFirstMedia( array $input , array $after ) :void
+    {
+        $this->notes() ;
+
+        $seen  = [] ;
+        $state = fn() :array => [ count( $this->media->records ) , isset( $this->media->find( 'm1' )[ MediaProp::TRASHED ] ) , isset( $this->model->documents[ 'notes' ] ) ] ;
+        $init  = [ ...$this->destroying() , MediasCataloguesCommand::AUDIT_LOGS_MODEL => $this->witness( $state , $seen ) ] ;
+
+        $this->assertSame( 0 , $this->command( [ ...$input , 'key' => 'notes' , '--yes' => true ] , [ 'notes' ] , init : $init )->getStatusCode() ) ;
+        $this->assertSame( [ [ 2 , false , true ] ] , $seen ) ;
+        $this->assertSame( $after , $state() ) ;
     }
 
     public function testMoveTellsThenMovesTheMediaTheTargetTakes() :void
@@ -972,8 +999,11 @@ final class MediasCataloguesCommandTest extends TestCase
 
         $this->assertSame( 0 , $this->command( [ 'action' => 'destroy' , 'key' => 'notes' , '--yes' => true ] , [ 'notes' ] , init : $this->destroying() )->getStatusCode() ) ;
         $this->assertArrayNotHasKey( 'notes' , $this->model->documents ) ;
-        $this->assertSame( [ 'medias.catalogues.destroy' ] , array_column( $this->traces , 'event' ) ) ;
-        $this->assertSame( AuditActionType::DELETE , $this->traces[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
+        $this->assertSame( [ 'medias.catalogues.destroy' , 'medias.catalogues.destroy' ] , array_column( $this->traces , 'event' ) ) ;
+        $this->assertSame( [ MediaTraceOutcome::FAILURE , MediaTraceOutcome::SUCCESS ] , array_column( $this->traces , Oihana::OUTCOME ) , 'the one refused, then the other' ) ;
+        $this->assertStringContainsString( 'notes' , $this->traces[ 0 ][ 'errorMessage' ] ?? '' ) ;
+        $this->assertNull( $this->traces[ 0 ][ Schema::RESULT ] ) ;
+        $this->assertSame( AuditActionType::DELETE , $this->traces[ 1 ][ Schema::ADDITIONAL_TYPE ] ) ;
     }
 
     public function testDestroyAsksForTheKeyAgain() :void
@@ -1026,7 +1056,7 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertStringContainsString( 'No catalogue has the key "notes".' , self::display( $tester ) ) ;
         $this->assertCount( 2 , $this->media->records , 'nothing is purged' ) ;
         $this->assertDirectoryDoesNotExist( $this->directory . '/backups' ) ;
-        $this->assertSame( [] , $this->traces ) ;
+        $this->assertSame( [ [ MediaTraceOutcome::FAILURE , null ] ] , array_map( static fn( array $trace ) :array => [ $trace[ Oihana::OUTCOME ] , $trace[ Schema::RESULT ] ] , $this->traces ) ) ;
     }
 
     public function testDestroyNowTellsWhereTheMediaWouldBeWritten() :void

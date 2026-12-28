@@ -2,6 +2,7 @@
 
 namespace oihana\medias ;
 
+use Closure ;
 use ImagickException ;
 use InvalidArgumentException ;
 use LogicException ;
@@ -135,9 +136,11 @@ final readonly class MediaImporter
     /**
      * Brings the media of an archive in a catalogue, or tells what would be.
      *
-     * @param string      $file  The path of the archive.
-     * @param string|null $to    The key of the catalogue the media enter ; null for the one of the archive.
-     * @param bool        $apply Whether it is written.
+     * @param string                          $file   The path of the archive.
+     * @param string|null                     $to     The key of the catalogue the media enter ; null for the one of the archive.
+     * @param bool                            $apply  Whether it is written.
+     * @param (Closure( string ):void)|null   $starts Called once, before the first write, with the key of the catalogue ; never
+     *                                                without `apply`.
      *
      * @return MediaImport
      *
@@ -149,7 +152,7 @@ final readonly class MediaImporter
      * @throws MediaRejectedException     When the catalogue is not there, or is archived : nothing is written.
      * @throws NotFoundExceptionInterface
      */
-    public function import( string $file , ?string $to = null , bool $apply = false ) :MediaImport
+    public function import( string $file , ?string $to = null , bool $apply = false , ?Closure $starts = null ) :MediaImport
     {
         $archive   = MediaExportArchive::open( $file ) ;
         $catalogue = $this->catalogues->open( $to ?? $archive->catalogue ) ;
@@ -164,6 +167,11 @@ final readonly class MediaImporter
         $entering  = 0 ;
         $stored    = [] ;
         $refused   = [] ;
+
+        if ( $apply && $starts !== null )
+        {
+            $starts( $catalogue->key ) ;
+        }
 
         foreach ( $archive->folders as $folder )
         {

@@ -45,7 +45,8 @@ use function oihana\files\deleteDirectory ;
 #[CoversClass( MediasPropertiesCommand::class )]
 final class MediasPropertiesCommandTest extends TestCase
 {
-    use TraceAssertionTrait ;
+    use TraceAssertionTrait ,
+        TraceJournalTrait   ;
 
     private MediaAttacher $attacher ;
 
@@ -170,13 +171,7 @@ final class MediasPropertiesCommandTest extends TestCase
      */
     private function command( array $input , array $init = [] , array $answers = [] , bool $interactive = true ) :CommandTester
     {
-        $audit = $this->createStub( Documents::class ) ;
-
-        $audit->method( 'insert' )->willReturnCallback( function( array $init ) :object
-        {
-            $this->traces[] = $init[ Arango::DOC ] ?? null ;
-            return (object) [ '_key' => (string) count( $this->traces ) ] ;
-        }) ;
+        $audit = $this->journal( $this->traces ) ;
 
         $purger   = new MediaPurger( $this->catalogues , new Storages( [] ) , $this->medias , attacher : $this->attacher ) ;
         $releaser = new MediaReleaser( $this->attacher , $this->properties , $this->medias , $purger , $this->catalogues ) ;
@@ -401,6 +396,19 @@ final class MediasPropertiesCommandTest extends TestCase
         $this->assertIsArray( $trace ) ;
         $this->assertIsObject( $trace[ 'object' ] , 'the property as it was' ) ;
         $this->assertSame( [ 'property' => true , 'links' => 1 , 'medias' => 1 , 'released' => 1 , 'backup' => $files[ 0 ] ?? null ] , (array) ( $trace[ 'result' ] ?? [] ) ) ;
+        $this->assertSame( 'success' , $trace[ 'outcome' ] ?? null ) ;
+    }
+
+    public function testDestroyOpensItsTraceBeforeTheFirstLink() :void
+    {
+        $this->photo() ;
+
+        $seen  = [] ;
+        $state = fn() :array => [ count( $this->links->edges ) , count( $this->model->documents ) ] ;
+
+        $this->command( [ 'action' => 'destroy' , 'key' => 'shops.photos' , '--yes' => true ] , [ MediasPropertiesCommand::AUDIT_LOGS_MODEL => $this->witness( $state , $seen ) ] , [ 'shops.photos' ] ) ;
+
+        $this->assertSame( [ [ [ 1 , 1 ] ] , [ 0 , 0 ] ] , [ $seen , $state() ] ) ;
     }
 
     public function testATraceCarriesTheDateItIsRemoved() :void

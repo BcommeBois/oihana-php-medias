@@ -85,6 +85,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-28 — An import cut on the way leaves its trace in the audit. It was written at the end alone : an import whose base went
+  away, or whose command was killed, let media enter without a word. `move` of the storages, `trash` and `destroy` of the
+  catalogues and `destroy` of the properties had the same defect.
+  - `MediaTraceTrait::traced()` opens the trace before the change, and closes the same row after. `outcome`
+    (`MediaTraceOutcome`) tells `started`, `success` or `failure`, and `errorMessage` what stopped it.
+  - `MediaImporter::import()` takes `$starts`, called once before the first write.
+  - An import that finds everything there leaves a trace too, which counts nothing. A destruction refused once it is confirmed
+    leaves one, which tells why.
 - 2026-12-28 — A SVG that starts with a comment, an empty line or spaces is taken as a SVG (`mediaMimeType()`). It was refused as
   a type the catalogue does not take, or entered as a text, without the check of what a SVG holds. An unsafe one is now
   refused for what it is : `unsafeSvg`. A catalogue of texts still takes it as a text. `oihana/php-files` recognizes it, with

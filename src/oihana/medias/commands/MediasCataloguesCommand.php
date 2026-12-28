@@ -1049,16 +1049,25 @@ class MediasCataloguesCommand extends Kernel
             return false ;
         }
 
-        $purged    = $file !== null ? $destroyer->destroyNow( $key , $file ) : null ;
-        $destroyed = $file !== null ? $purged : $destroyer->destroy( $key ) ;
+        $purged    = null ;
+        $destroyed = $this->traced
+        (
+            self::ACTION_DESTROY ,
+            AuditActionType::DELETE ,
+            $key ,
+            $before ,
+            static function() use ( $destroyer , $key , $file , &$purged ) :?array
+            {
+                return $file !== null ? $purged = $destroyer->destroyNow( $key , $file ) : $destroyer->destroy( $key ) ;
+            } ,
+            static fn( ?array $destroyed ) :?object => $destroyed === null ? null : (object) $destroyed
+        ) ;
 
         if ( $destroyed === null )
         {
             $io->error( sprintf( 'No catalogue has the key "%s".' , $key ) ) ;
             return false ;
         }
-
-        $this->trace( self::ACTION_DESTROY , AuditActionType::DELETE , $key , $before , (object) $destroyed ) ;
 
         if ( $purged !== null )
         {
@@ -1907,9 +1916,15 @@ class MediasCataloguesCommand extends Kernel
             return false ;
         }
 
-        $count = $destroyer->trash( $key , apply : true ) ;
-
-        $this->trace( self::ACTION_TRASH , AuditActionType::UPDATE , $key , $before , (object) [ MediaCatalogueDestroyer::CATALOGUE => $this->catalogues->find( $key ) , MediaCatalogueDestroyer::MEDIA => $count ] ) ;
+        $count = $this->traced
+        (
+            self::ACTION_TRASH ,
+            AuditActionType::UPDATE ,
+            $key ,
+            $before ,
+            static fn() :?int => $destroyer->trash( $key , apply : true ) ,
+            fn( ?int $count ) :object => (object) [ MediaCatalogueDestroyer::CATALOGUE => $this->catalogues->find( $key ) , MediaCatalogueDestroyer::MEDIA => $count ]
+        ) ;
 
         $io->success( sprintf( '%d media of the catalogue "%s" are in the trash ; the catalogue is archived.' , $count ?? 0 , $key ) ) ;
 

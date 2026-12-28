@@ -3,6 +3,7 @@
 namespace oihana\medias\commands ;
 
 use InvalidArgumentException ;
+use Throwable ;
 
 use DI\Container ;
 use DI\DependencyException ;
@@ -15,6 +16,7 @@ use oihana\exceptions\BindException ;
 use oihana\files\exceptions\DirectoryException ;
 use oihana\files\exceptions\FileException ;
 use oihana\medias\commands\traits\MediaTraceTrait ;
+use oihana\medias\enums\MediaTraceOutcome ;
 use oihana\medias\exceptions\MediaRejectedException ;
 use oihana\medias\MediaImport ;
 use oihana\medias\MediaImporter ;
@@ -42,8 +44,10 @@ use function oihana\core\container\resolveDependency ;
  * must be there.
  *
  * An import that stopped is run again : what is there stays, the rest enters. A media refused is named, and the others
- * enter ; the command then ends on a failure. An import that wrote something leaves one trace in the audit : the user of the
- * system, the archive, the counts.
+ * enter ; the command then ends on a failure.
+ *
+ * An import that writes leaves one trace in the audit : the user of the system, the archive, the counts. The trace is opened
+ * before the first write : an import cut on the way leaves it too, and tells so.
  *
  * ```shell
  * bin/console.php command:medias:import /srv/api/exports/icons.zip
@@ -164,20 +168,40 @@ class MediasImportCommand extends Kernel
         $file = is_string( $file ) ? $file : Char::EMPTY ;
         $to   = $input->getOption( self::OPTION_TO ) ;
         $yes  = (bool) $input->getOption( self::OPTION_YES ) ;
+        $told = [ self::ARGUMENT_FILE => basename( $file ) ] ;
+
+        // The trace is opened once the archive and the catalogue are known : an import that cannot start leaves none.
+
+        $close = null ;
+
+        $starts = function( string $catalogue ) use ( &$close , $told ) :void
+        {
+            $close = $this->openTrace( self::ACTION_IMPORT , AuditActionType::CREATE , $catalogue , null , (object) $told ) ;
+        } ;
 
         try
         {
-            $import = $this->importer->import( $file , is_string( $to ) ? $to : null , $yes ) ;
+            $import = $this->importer->import( $file , is_string( $to ) ? $to : null , $yes , $starts ) ;
         }
-        catch ( DirectoryException | FileException | InvalidArgumentException | MediaRejectedException $exception )
+        catch ( Throwable $exception )
         {
-            $io->error( $exception->getMessage() ) ;
-            return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
+            if ( $close !== null )
+            {
+                $close( MediaTraceOutcome::FAILURE , null , $exception->getMessage() ) ;
+            }
+
+            if ( $exception instanceof DirectoryException || $exception instanceof FileException || $exception instanceof InvalidArgumentException || $exception instanceof MediaRejectedException )
+            {
+                $io->error( $exception->getMessage() ) ;
+                return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
+            }
+
+            throw $exception ;
         }
 
-        if ( $yes && !$import->isEmpty() )
+        if ( $close !== null )
         {
-            $this->trace( self::ACTION_IMPORT , AuditActionType::CREATE , $import->catalogue , null , (object) [ self::ARGUMENT_FILE => basename( $file ) , ...self::counts( $import ) ] ) ;
+            $close( MediaTraceOutcome::SUCCESS , (object) [ ...$told , ...self::counts( $import ) ] ) ;
         }
 
         $this->report( $io , $import ) ;
