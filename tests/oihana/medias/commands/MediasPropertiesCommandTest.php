@@ -45,6 +45,8 @@ use function oihana\files\deleteDirectory ;
 #[CoversClass( MediasPropertiesCommand::class )]
 final class MediasPropertiesCommandTest extends TestCase
 {
+    use TraceAssertionTrait ;
+
     private MediaAttacher $attacher ;
 
     private Catalogues $catalogues ;
@@ -399,6 +401,32 @@ final class MediasPropertiesCommandTest extends TestCase
         $this->assertIsArray( $trace ) ;
         $this->assertIsObject( $trace[ 'object' ] , 'the property as it was' ) ;
         $this->assertSame( [ 'property' => true , 'links' => 1 , 'medias' => 1 , 'released' => 1 , 'backup' => $files[ 0 ] ?? null ] , (array) ( $trace[ 'result' ] ?? [] ) ) ;
+    }
+
+    public function testATraceCarriesTheDateItIsRemoved() :void
+    {
+        $since = time() ;
+
+        $this->command( [ 'action' => 'system' , 'key' => 'shops.photos' , 'value' => 'true' ] , [ MediasPropertiesCommand::PURGE_AFTER => 10 ] ) ;
+
+        $this->assertTracesEndInTenDays( $this->traces , $since ) ;
+    }
+
+    /**
+     * No number of days, or one that keeps nothing : the trace is kept for ever, never removed at once.
+     */
+    public function testATraceIsKeptForEverWithoutANumberOfDays() :void
+    {
+        foreach ( [ [] , [ MediasPropertiesCommand::PURGE_AFTER => 0 ] , [ MediasPropertiesCommand::PURGE_AFTER => -10 ] , [ MediasPropertiesCommand::PURGE_AFTER => '10' ] ] as $init )
+        {
+            $this->traces = [] ;
+
+            $this->command( [ 'action' => 'system' , 'key' => 'shops.photos' , 'value' => 'true' ] , $init ) ;
+
+            $this->assertCount( 1 , $this->traces ) ;
+            $this->assertIsArray( $this->traces[ 0 ] ) ;
+            $this->assertArrayNotHasKey( 'purgeAt' , $this->traces[ 0 ] , (string) json_encode( $init ) ) ;
+        }
     }
 
     public function testDestroyWritesInTheFileAskedAndCleansTheLinksOfAPropertyThatIsGone() :void

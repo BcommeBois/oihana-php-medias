@@ -37,6 +37,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Changed
 
+- 2026-12-28 — The traces the commands leave in the audit may have an end : with the option `purgeAfter`, a number of days, each
+  carries the date it is removed (`purgeAt`), as those of the routes do. It is an option of the commands of the catalogues, of
+  the properties, of the storages and of the import. Without it, or with `0`, a trace is kept for ever, as before.
 - 2026-12-27 — A browser keeps an image that has no copies, as it keeps a copy : a drawing (SVG), or an image of a catalogue
   without sizes. Its `contentUrl` carries its version (`?v=…`), and `GET /medias/{id}/content` with the right one answers
   `private, max-age=31536000, immutable`. Until then a page of icons asked for each of them again at every visit. A wrong or

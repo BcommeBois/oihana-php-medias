@@ -74,6 +74,8 @@ use function oihana\files\formatFileSize ;
 #[CoversClass( MediasCataloguesCommand::class )]
 final class MediasCataloguesCommandTest extends TestCase
 {
+    use TraceAssertionTrait ;
+
     private MediaCatalogues $catalogues ;
 
     private string $directory ;
@@ -240,6 +242,17 @@ final class MediasCataloguesCommandTest extends TestCase
     private function posters() :void
     {
         $this->catalogues->create( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 , MediaCatalogue::SIZES => [ [ MediaConfig::NAME => 'thumb' , MediaConfig::WIDTH => 320 ] ] ] ) ;
+    }
+
+    public function testATraceCarriesTheDateItIsRemoved() :void
+    {
+        $this->posters() ;
+
+        $since = time() ;
+
+        $this->command( [ 'action' => 'archive' , 'key' => 'posters' ] , init : [ MediasCataloguesCommand::PURGE_AFTER => 10 ] ) ;
+
+        $this->assertTracesEndInTenDays( $this->traces , $since ) ;
     }
 
     public function testCreateMakesTheCatalogueAndGivesItsRights() :void

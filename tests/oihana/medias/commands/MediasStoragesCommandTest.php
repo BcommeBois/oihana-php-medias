@@ -50,6 +50,8 @@ use function oihana\files\formatFileSize ;
 #[CoversClass( MediasStoragesCommand::class )]
 final class MediasStoragesCommandTest extends TestCase
 {
+    use TraceAssertionTrait ;
+
     private string $directory ;
 
     private MediaPropertiesModel $model ;
@@ -212,6 +214,15 @@ final class MediasStoragesCommandTest extends TestCase
         $this->assertSame( 'medias.storages.create' , $this->traces[ 0 ][ 'event' ] ) ;
         $this->assertNull( $this->traces[ 0 ][ Schema::OBJECT ] ) ;
         $this->assertIsObject( $this->traces[ 0 ][ Schema::RESULT ] ) ;
+    }
+
+    public function testATraceCarriesTheDateItIsRemoved() :void
+    {
+        $since = time() ;
+
+        $this->tester( $this->disk() , [ MediasStoragesCommand::PURGE_AFTER => 10 ] )->execute( [ 'action' => 'change' , 'key' => 'disk' , '--name' => 'Main disk' ] ) ;
+
+        $this->assertTracesEndInTenDays( $this->traces , $since ) ;
     }
 
     public function testAnOwnerTheServerDoesNotKnowLeavesTheDirectoryAsItIs() :void

@@ -81,7 +81,8 @@ class MediasPropertiesCommand extends Kernel
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a command, and {@see self::PROPERTIES} ; {@see self::DOCTOR} to count and
      *                                       check them with `list`, {@see self::DESTROYER} and {@see self::BACKUPS} for `destroy`,
-     *                                       {@see self::DEFAULT_PROPERTIES} for `init`, and the model of the audit.
+     *                                       {@see self::DEFAULT_PROPERTIES} for `init`, the model of the audit and
+     *                                       {@see self::PURGE_AFTER}, the days its traces are kept.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -110,7 +111,7 @@ class MediasPropertiesCommand extends Kernel
         $this->doctor            = $doctor instanceof MediaPropertyDoctor ? $doctor : null ;
         $this->properties        = $properties ;
 
-        $this->initializeAuditLogsModel( $init , $container ) ;
+        $this->initializeMediaTraces( $init , $container ) ;
     }
 
     use MediaTraceTrait ;

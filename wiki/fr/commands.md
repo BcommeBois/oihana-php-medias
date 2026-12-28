@@ -103,6 +103,17 @@ bin/console.php command:medias:import posters.zip --yes
 
 L'archive contient les fichiers, leurs fiches et leurs dossiers. La corbeille, les dossiers fermés et les partages n'y sont pas. Un import interrompu se relance : ce qui est déjà là reste, et le reste entre.
 
+## La trace de chaque changement
+
+Quatre commandes notent ce qu'elles changent dans le journal d'audit de l'application : les catalogues, les propriétés, les stockages et l'import. Chaque trace dit quel compte du serveur a lancé la commande, l'action, et l'état avant et après.
+
+```php
+MediasCataloguesCommand::AUDIT_LOGS_MODEL => 'models:audit' , // le modèle du journal ; sans lui, rien n'est noté
+MediasCataloguesCommand::PURGE_AFTER      => 1825 ,           // cinq ans, en jours
+```
+
+Avec `PURGE_AFTER`, une trace porte la date de sa suppression, `purgeAt`. C'est un index TTL d'ArangoDB sur ce champ, posé par l'application, qui l'efface ce jour-là. Sans cette option, ou avec `0`, une trace est gardée pour toujours.
+
 ## Voir aussi
 
 - Sources : [`commands/`](../../src/oihana/medias/commands/).

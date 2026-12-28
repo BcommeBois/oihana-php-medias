@@ -40,7 +40,8 @@ use function oihana\files\deleteDirectory ;
 #[CoversClass( MediasImportCommand::class )]
 final class MediasImportCommandTest extends TestCase
 {
-    use MediaArchiveFixtureTrait ;
+    use MediaArchiveFixtureTrait ,
+        TraceAssertionTrait      ;
 
     private string $directory ;
 
@@ -68,7 +69,12 @@ final class MediasImportCommandTest extends TestCase
         deleteDirectory( $this->directory ) ;
     }
 
-    private function tester() :CommandTester
+    /**
+     * The command, its traces kept in {@see self::$traces}.
+     *
+     * @param array<string, mixed> $init More options of the command.
+     */
+    private function tester( array $init = [] ) :CommandTester
     {
         $catalogues = new Catalogues
         ([
@@ -102,6 +108,7 @@ final class MediasImportCommandTest extends TestCase
                         new MediaRecorder( $catalogues , $storages , $this->medias ) ,
                         new MediaSubtitler( $storages )
                     ) ,
+                    ...$init ,
                 ]
             )
         ) ;
@@ -136,6 +143,15 @@ final class MediasImportCommandTest extends TestCase
         $this->assertStringContainsString( 'Nothing is written.' , $tester->getDisplay() ) ;
         $this->assertStringContainsString( 'Two <info> — The type of resource "shows" holds no media here.' , $tester->getDisplay() ) ;
         $this->assertSame( [ [] , [] ] , [ $this->medias->records , $this->traces ] ) ;
+    }
+
+    public function testATraceCarriesTheDateItIsRemoved() :void
+    {
+        $since = time() ;
+
+        $this->tester( [ MediasImportCommand::PURGE_AFTER => 10 ] )->execute( [ 'file' => $this->file() , '--yes' => true ] ) ;
+
+        $this->assertTracesEndInTenDays( $this->traces , $since ) ;
     }
 
     public function testARunThatWritesLeavesOneTrace() :void

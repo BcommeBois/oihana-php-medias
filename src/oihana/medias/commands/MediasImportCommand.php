@@ -61,7 +61,8 @@ class MediasImportCommand extends Kernel
      *
      * @param string|null         $name      The name of the command.
      * @param Container           $container The DI container.
-     * @param array<string,mixed> $init      The options of a command, {@see self::IMPORTER}, and the model of the audit.
+     * @param array<string,mixed> $init      The options of a command, {@see self::IMPORTER}, the model of the audit and
+     *                                       {@see self::PURGE_AFTER}, the days its traces are kept.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -82,7 +83,7 @@ class MediasImportCommand extends Kernel
 
         $this->importer = $importer ;
 
-        $this->initializeAuditLogsModel( $init , $container ) ;
+        $this->initializeMediaTraces( $init , $container ) ;
     }
 
     use MediaTraceTrait ;

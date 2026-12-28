@@ -103,6 +103,17 @@ bin/console.php command:medias:import posters.zip --yes
 
 The archive holds the files, their records and their folders. The trash, the closed folders and the shares are left out. An import that stopped is run again : what is already there stays, and the rest enters.
 
+## The trace of each change
+
+Four commands write what they change in the audit of the application : the catalogues, the properties, the storages and the import. Each trace tells which account of the server ran the command, the action, and the state before and after.
+
+```php
+MediasCataloguesCommand::AUDIT_LOGS_MODEL => 'models:audit' , // the model of the audit ; without it, nothing is written
+MediasCataloguesCommand::PURGE_AFTER      => 1825 ,           // five years, in days
+```
+
+With `PURGE_AFTER`, a trace carries the date it is removed, `purgeAt`. An ArangoDB TTL index on that field, made by the application, removes it that day. Without this option, or with `0`, a trace is kept for ever.
+
 ## See also
 
 - Sources : [`commands/`](../../src/oihana/medias/commands/).

@@ -138,8 +138,8 @@ class MediasCataloguesCommand extends Kernel
      * @param array<string,mixed> $init      The options of a command, {@see self::CATALOGUES}, {@see self::RIGHTS},
      *                                       {@see self::DESTROYER} and {@see self::BACKUPS} to empty and destroy a
      *                                       catalogue, {@see self::DEFAULT_CATALOGUES} for `init`, {@see self::MOVER}
-     *                                       for `move`, {@see self::EMBEDS} and {@see self::TYPES} for `types`, and the
-     *                                       model of the audit.
+     *                                       for `move`, {@see self::EMBEDS} and {@see self::TYPES} for `types`, the model of
+     *                                       the audit and {@see self::PURGE_AFTER}, the days its traces are kept.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -180,7 +180,7 @@ class MediasCataloguesCommand extends Kernel
         $this->rights            = $rights ;
         $this->types             = $types instanceof MediaTypes ? $types : new MediaTypes() ;
 
-        $this->initializeAuditLogsModel( $init , $container ) ;
+        $this->initializeMediaTraces( $init , $container ) ;
     }
 
     use MediaTraceTrait ;

@@ -107,7 +107,8 @@ class MediasStoragesCommand extends Kernel
      *                                       {@see self::CHOWN}, {@see self::PROJECT_PATH},
      *                                       {@see self::DEFAULT_STORAGE}, {@see self::MIN_FREE_BYTES},
      *                                       {@see self::ALERT_FREE_BYTES}, {@see self::MOVER},
-     *                                       {@see self::LOCK_SCOPE} and the model of the audit.
+     *                                       {@see self::LOCK_SCOPE}, the model of the audit and
+     *                                       {@see self::PURGE_AFTER}, the days its traces are kept.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -145,7 +146,7 @@ class MediasStoragesCommand extends Kernel
             MediaStorage::ALERT_FREE_BYTES => self::room( self::ALERT_FREE_BYTES , $init[ self::ALERT_FREE_BYTES ] ?? null ) ,
         ] , static fn( ?int $value ) :bool => $value !== null ) ;
 
-        $this->initializeAuditLogsModel( $init , $container ) ;
+        $this->initializeMediaTraces( $init , $container ) ;
     }
 
     use LockCommandTrait ,
