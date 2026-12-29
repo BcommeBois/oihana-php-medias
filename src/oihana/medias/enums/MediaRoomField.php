@@ -36,6 +36,12 @@ class MediaRoomField
     public const string CASE = 'case' ;
 
     /**
+     * The first day of a period the measures are read by ({@see MediaHistoryPeriod}), as `2030-03-01` : added by the reading,
+     * no line of the journal holds it.
+     */
+    public const string DATE = 'date' ;
+
+    /**
      * The bytes free on the disk of a storage.
      */
     public const string FREE_BYTES = 'freeBytes' ;

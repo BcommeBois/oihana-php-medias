@@ -2,6 +2,7 @@
 
 namespace oihana\medias\controllers ;
 
+use DateMalformedStringException ;
 use InvalidArgumentException ;
 use ReflectionException ;
 
@@ -20,8 +21,11 @@ use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
+use oihana\exceptions\BindException ;
 use oihana\files\storage\StorageInventory ;
+use oihana\medias\controllers\traits\MediaHistoryTrait ;
 use oihana\medias\enums\MediaCapability ;
+use oihana\medias\enums\MediaRoomSubject ;
 use oihana\medias\enums\MediaStorageCan ;
 use oihana\medias\exceptions\MediaStorageRefusedException ;
 use oihana\medias\MediaStorages ;
@@ -45,7 +49,8 @@ use function oihana\core\container\resolveDependency ;
  * - {@see list()} lists the active storages — the archived ones with `?active=false` ;
  * - {@see get()} reads one storage ;
  * - {@see patch()} changes its labels, and its room with the capability {@see MediaCapability::RULES_UPDATE} — never
- *   on a protected storage.
+ *   on a protected storage ;
+ * - {@see history()} reads the room it had, day after day, or by week or month.
  *
  * A storage is served as a {@see MediaStorage} : its labels, its driver, its room and its flags ; its room as measured
  * (`freeBytes`, `totalBytes`), what its records keep (`mediaCount`, `usedBytes`) and the catalogues that keep their
@@ -61,6 +66,7 @@ use function oihana\core\container\resolveDependency ;
  *     $container ,
  *     [
  *         Arango::MODEL                         => 'medias:storages' ,
+ *         MediaStoragesController::JOURNAL      => MediaHistory::class ,
  *         MediaStoragesController::STORAGES     => MediaStorages::class ,
  *         ControllerParam::CAPABILITIES         => [ Capability::OBJECT => '/medias/storages' ] ,
  *     ]
@@ -76,11 +82,12 @@ class MediaStoragesController extends DocumentsController
      * Creates the controller.
      *
      * @param Container           $container The DI container.
-     * @param array<string,mixed> $init      The options of a documents controller, and {@see self::STORAGES}.
+     * @param array<string,mixed> $init      The options of a documents controller, {@see self::STORAGES}, and those of
+     *                                       {@see MediaHistoryTrait}, for {@see history()}.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
-     * @throws InvalidArgumentException If the storages are missing.
+     * @throws InvalidArgumentException If the storages are missing, or if the timezone of the history is not one PHP knows.
      * @throws NotFoundException
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
@@ -96,8 +103,12 @@ class MediaStoragesController extends DocumentsController
             throw new InvalidArgumentException( 'The controller of the storages needs the storages, as an instance or a service of the container.' ) ;
         }
 
+        $this->initializeMediaHistory( $container , $init ) ;
+
         $this->storages = $storages ;
     }
+
+    use MediaHistoryTrait ;
 
     /**
      * The values of `?active=` that list the archived storages.
@@ -144,6 +155,35 @@ class MediaStoragesController extends DocumentsController
         $storage = $this->read( $request , $this->keyOf( $args ) ) ;
 
         return $storage === null ? $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) : $this->success( $request , $response , $storage ) ;
+    }
+
+    /**
+     * Reads the room of a storage, period after period : `GET /medias/storages/{id}/history` — the last measure of each day, week
+     * or month ({@see MediaHistoryTrait::measures()}).
+     *
+     * A storage that does not exist answers `404`, as without a journal ; a parameter that cannot be read, `422`. A storage whose
+     * room cannot be told has no measure : its history is empty.
+     *
+     * @param Request|null        $request  The request : `by`, `since` and `until` in its query.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the storage.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the periods without a response.
+     *
+     * @throws BindException
+     * @throws DateMalformedStringException
+     */
+    public function history( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $key = $this->keyOf( $args ) ;
+
+        if ( $this->journal === null || $this->storages->find( $key ) === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        return $this->measures( $request , $response , $this->journal , MediaRoomSubject::STORAGE , $key ) ;
     }
 
     /**
@@ -244,8 +284,9 @@ class MediaStoragesController extends DocumentsController
 
         return
         [
-            MediaStorageCan::UPDATE => $update ,
-            MediaStorageCan::RULES  => $update && ( $document[ MediaStorage::PROTECTED ] ?? false ) !== true && $this->mayChangeRules( $request ) ,
+            MediaStorageCan::HISTORY => $this->mayReadHistory( $request ) ,
+            MediaStorageCan::UPDATE  => $update ,
+            MediaStorageCan::RULES   => $update && ( $document[ MediaStorage::PROTECTED ] ?? false ) !== true && $this->mayChangeRules( $request ) ,
         ] ;
     }
 

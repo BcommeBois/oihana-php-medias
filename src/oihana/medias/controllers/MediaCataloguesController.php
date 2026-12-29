@@ -2,6 +2,7 @@
 
 namespace oihana\medias\controllers ;
 
+use DateMalformedStringException ;
 use InvalidArgumentException ;
 use ReflectionException ;
 
@@ -25,6 +26,7 @@ use oihana\exceptions\BindException ;
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\controllers\traits\MediaHeldTrait ;
+use oihana\medias\controllers\traits\MediaHistoryTrait ;
 use oihana\medias\controllers\traits\MediaPortraitTrait ;
 use oihana\medias\controllers\traits\MediaPropertyWriteTrait ;
 use oihana\medias\enums\MediaCapability ;
@@ -35,6 +37,7 @@ use oihana\medias\enums\MediaCatalogueRefusal ;
 use oihana\medias\enums\MediaConfig ;
 use oihana\medias\enums\MediaFieldType ;
 use oihana\medias\enums\MediaRelation ;
+use oihana\medias\enums\MediaRoomSubject ;
 use oihana\medias\exceptions\MediaCatalogueOrderRefusedException ;
 use oihana\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\medias\exceptions\MediaRejectedException ;
@@ -80,7 +83,9 @@ use function oihana\medias\helpers\mediaUploadCapability ;
  *   capability `manage.<key>` ; a system catalogue is never archived ;
  * - {@see access()} reads who holds the capabilities of the catalogue ({@see MediaCatalogueRights::holders()}) — the
  *   right of the route, and the capability `manage.<key>` ; with {@see MediaRelation::HELD}, its roles and its policies
- *   have their icon ; with {@see MediaRelation::PORTRAITS}, its users have their photo.
+ *   have their icon ; with {@see MediaRelation::PORTRAITS}, its users have their photo ;
+ * - {@see history()} reads what the catalogue weighed and held, day after day, or by week or month — the right of the route,
+ *   and the capability `manage.<key>`.
  *
  * A caller reads a catalogue with its capability `catalogue.<key>`, checked on the object of the media controller
  * ({@see self::MEDIAS}) ; a catalogue he cannot read is never named, even to say it is there. A catalogue is served as
@@ -101,6 +106,7 @@ use function oihana\medias\helpers\mediaUploadCapability ;
  *     [
  *         Arango::MODEL                          => 'medias:catalogues' ,
  *         MediaCataloguesController::CATALOGUES  => MediaCatalogues::class ,
+ *         MediaCataloguesController::JOURNAL     => MediaHistory::class ,
  *         MediaCataloguesController::MEDIAS      => '/medias' ,
  *         MediaCataloguesController::RIGHTS      => MediaCatalogueRights::class ,
  *         ControllerParam::CAPABILITIES          => [ Capability::OBJECT => '/medias/catalogues' ] ,
@@ -120,12 +126,13 @@ class MediaCataloguesController extends DocumentsController
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES},
      *                                       {@see self::MEDIAS} and {@see self::RIGHTS}, to make a catalogue ; those of
      *                                       {@see MediaRelation}, for catalogues with an icon, and for the photo of the users
-     *                                       {@see access()} lists.
+     *                                       {@see access()} lists ; those of {@see MediaHistoryTrait}, for {@see history()}.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
      * @throws InvalidArgumentException If the catalogues, or the object of the media controller, are missing ; or, with
-     *                                  {@see MediaRelation::RESOURCE}, what writes and shows the icon.
+     *                                  {@see MediaRelation::RESOURCE}, what writes and shows the icon. If the timezone of the
+     *                                  history is not one PHP knows.
      * @throws NotFoundException
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
@@ -160,6 +167,7 @@ class MediaCataloguesController extends DocumentsController
         $rights = resolveDependency( $init[ self::RIGHTS ] ?? null , $container ) ;
 
         $this->initializeMediaHeld( $container , $init ) ;
+        $this->initializeMediaHistory( $container , $init ) ;
         $this->initializeMediaPortraits( $container , $init ) ;
 
         $this->catalogues = $catalogues ;
@@ -168,6 +176,7 @@ class MediaCataloguesController extends DocumentsController
     }
 
     use MediaHeldTrait          ,
+        MediaHistoryTrait       ,
         MediaPortraitTrait      ,
         MediaPropertyWriteTrait ;
 
@@ -373,6 +382,42 @@ class MediaCataloguesController extends DocumentsController
         $catalogue = $this->read( $request , $this->keyOf( $args ) ) ;
 
         return $catalogue === null ? $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) : $this->success( $request , $response , $catalogue ) ;
+    }
+
+    /**
+     * Reads what a catalogue weighed and held, period after period : `GET /medias/catalogues/{id}/history` — the last measure of
+     * each day, week or month, and the media added meanwhile ({@see MediaHistoryTrait::measures()}).
+     *
+     * A catalogue that does not exist, or that the caller cannot read, answers `404`, as without a journal ; without the
+     * capability `manage.<key>`, `403` ; a parameter that cannot be read, `422`. An archived catalogue is read : its files still
+     * take room.
+     *
+     * @param Request|null        $request  The request : `by`, `since` and `until` in its query.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the catalogue.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the periods without a response.
+     *
+     * @throws BindException
+     * @throws CasbinException When a capability cannot be checked.
+     * @throws DateMalformedStringException
+     */
+    public function history( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $key = $this->keyOf( $args ) ;
+
+        if ( $this->journal === null || $this->catalogues->find( $key ) === null || !$this->holds( $request , $this->medias , mediaCatalogueCapability( $key ) ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( !$this->holds( $request , $this->medias , mediaManageCapability( $key ) ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'The history of the catalogue "%s" is read with the capability that manages it.' , $key ) , [ Output::REASON => MediaCatalogueRefusal::MANAGE ] ) ;
+        }
+
+        return $this->measures( $request , $response , $this->journal , MediaRoomSubject::CATALOGUE , $key ) ;
     }
 
     /**
@@ -805,6 +850,7 @@ class MediaCataloguesController extends DocumentsController
             MediaCatalogueCan::ACCESS   => $access ,
             MediaCatalogueCan::ARCHIVE  => $archive ,
             MediaCatalogueCan::RESTORE  => $restore ,
+            MediaCatalogueCan::HISTORY  => $manage && $this->mayReadHistory( $request ) ,
             MediaCatalogueCan::UPLOAD   => $catalogue->active && ( $publish || !$catalogue->autoPublish ) && $this->holds( $request , $this->medias , mediaUploadCapability( $catalogue->key ) ) ,
             MediaCatalogueCan::MANAGE   => $manage ,
             MediaCatalogueCan::PUBLISH  => $publish ,

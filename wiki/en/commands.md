@@ -92,6 +92,8 @@ With a `MediaRoomAlerter`, each run also adds a measure by catalogue, and by sto
 
 A media moved from another catalogue is not counted in `addedCount`. These numbers therefore do not tell how many media were removed.
 
+These measures are then read by day, by week or by month : see [the curve of a catalogue](catalogues.md#the-curve-of-a-catalogue).
+
 ## The tasks to schedule
 
 | Command | Advised pace |

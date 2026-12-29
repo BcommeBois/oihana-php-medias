@@ -83,6 +83,7 @@
             "src/oihana/medias/helpers/mediaKeptPhotoData.php" ,
             "src/oihana/medias/helpers/mediaLargestSize.php" ,
             "src/oihana/medias/helpers/mediaManageCapability.php" ,
+            "src/oihana/medias/helpers/mediaMeasuresByPeriod.php" ,
             "src/oihana/medias/helpers/mediaMimeType.php" ,
             "src/oihana/medias/helpers/mediaPersonName.php" ,
             "src/oihana/medias/helpers/mediaPhotoFields.php" ,

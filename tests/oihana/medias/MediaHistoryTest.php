@@ -113,6 +113,57 @@ final class MediaHistoryTest extends TestCase
         ) ;
     }
 
+    public function testTheMeasuresOfACatalogueAreReadFromTheOldest() :void
+    {
+        foreach ( [ 2 , 0 , 1 ] as $day )
+        {
+            $this->history()->writeMeasure( MediaRoomSubject::CATALOGUE , 'posters' , [ MediaRoomField::USED_BYTES => $day ] , self::NOW + $day * 86400 ) ;
+        }
+
+        $this->history()->writeMeasure( MediaRoomSubject::CATALOGUE , 'notes'   , [ MediaRoomField::USED_BYTES => 70 ] ) ;
+        $this->history()->writeMeasure( MediaRoomSubject::STORAGE   , 'posters' , [ MediaRoomField::USED_BYTES => 80 ] ) ;
+        $this->history()->writeAlert  ( MediaRoomSubject::CATALOGUE , 'posters' , MediaRoomCase::ALERT , [ MediaRoomField::USED_BYTES => 90 ] ) ;
+
+        $read = fn( ?int $since = null , ?int $until = null ) :array => array_map
+        (
+            static fn( object $line ) :mixed => $line->{ Schema::RESULT }->{ MediaRoomField::USED_BYTES } ,
+            $this->history()->measures( MediaRoomSubject::CATALOGUE , 'posters' , $since , $until )
+        ) ;
+
+        $this->assertSame( [ 0 , 1 , 2 ] , $read() ) ;
+        $this->assertSame( [ 1 , 2 ]     , $read( self::NOW + 86400 ) , 'the first moment is read' ) ;
+        $this->assertSame( [ 0 ]         , $read( until : self::NOW + 86400 ) , 'the last one is not' ) ;
+        $this->assertSame( [ 1 ]         , $read( self::NOW + 1 , self::NOW + 2 * 86400 ) ) ;
+    }
+
+    public function testTheMeasuresAreAskedInAqlTheBaseCanRead() :void
+    {
+        $this->history()->measures( MediaRoomSubject::CATALOGUE , 'posters' , self::NOW , self::NOW + 60 ) ;
+
+        $call = $this->model->calls[ 0 ] ;
+
+        $this->assertSame
+        (
+            [
+                'doc.object.id == @' . MediaHistory::BIND_KEY ,
+                'doc.additionalType == @' . MediaHistory::BIND_KIND ,
+                'doc.object.`@type` == @' . MediaHistory::BIND_SUBJECT ,
+                'doc.startTime >= @' . MediaHistory::BIND_SINCE ,
+                'doc.startTime < @' . MediaHistory::BIND_UNTIL ,
+            ] ,
+            $call[ Arango::CONDITIONS ]
+        ) ;
+        $this->assertSame( '2026-12-18T08:00:00Z' , $call[ Arango::BINDS ][ MediaHistory::BIND_SINCE ] , 'written as the time of a line' ) ;
+        $this->assertSame( '2026-12-18T08:01:00Z' , $call[ Arango::BINDS ][ MediaHistory::BIND_UNTIL ] ) ;
+        $this->assertSame( Schema::START_TIME , $call[ Arango::SORT ] ) ;
+        $this->assertArrayNotHasKey( Arango::LIMIT , $call ) ;
+
+        $this->history()->measures( MediaRoomSubject::CATALOGUE , 'posters' ) ;
+
+        $this->assertCount( 3 , $this->model->calls[ 1 ][ Arango::CONDITIONS ] ) ;
+        $this->assertCount( 3 , $this->model->calls[ 1 ][ Arango::BINDS ] , 'the base refuses a bind variable the query does not use' ) ;
+    }
+
     public function testTheTimeOfALine() :void
     {
         $this->assertSame( self::NOW , MediaHistory::timeOf( (object) [ Schema::START_TIME => '2026-12-18T08:00:00Z' ] ) ) ;

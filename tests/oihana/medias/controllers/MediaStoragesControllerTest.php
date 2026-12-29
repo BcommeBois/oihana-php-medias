@@ -5,15 +5,21 @@ namespace tests\oihana\medias\controllers ;
 use InvalidArgumentException ;
 use ReflectionClass ;
 
+use oihana\arango\enums\Arango ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\enums\CapabilityAction ;
+use oihana\controllers\enums\ControllerParam ;
 use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\controllers\MediaStoragesController ;
+use oihana\medias\enums\MediaRoomField ;
+use oihana\medias\enums\MediaRoomSubject ;
 use oihana\medias\enums\MediaStorageDriver ;
+use oihana\medias\MediaHistory ;
 use oihana\medias\MediaStorages ;
+use oihana\models\interfaces\DocumentsModel ;
 
 use org\schema\constants\Schema ;
 
@@ -26,6 +32,7 @@ use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response as SlimResponse ;
 
 use tests\oihana\medias\controllers\traits\MediaRefusalAssertionTrait ;
+use tests\oihana\medias\MediaHistoryModel ;
 use tests\oihana\medias\MediaPropertiesModel ;
 use tests\oihana\medias\MediaStorageRecordsModel ;
 
@@ -49,6 +56,8 @@ final class MediaStoragesControllerTest extends TestCase
     use MediaRefusalAssertionTrait ;
 
     private string $directory ;
+
+    private ?MediaHistory $journal = null ;
 
     private MediaPropertiesModel $model ;
 
@@ -135,16 +144,32 @@ final class MediaStoragesControllerTest extends TestCase
         $enforcer->method( 'enforceObjectAction' )->willReturnCallback
         (
             fn( string $userId , string $object , string $action ) :bool =>
-                $userId === 'u42' && $object === '/medias/storages/:id' && in_array( $action , $granted , true )
+                $userId === 'u42'
+                && ( ( $object === '/medias/storages/:id' && in_array( $action , $granted , true ) )
+                    || ( $object === '/medias/storages/:id/history' && $action === HttpMethod::GET && in_array( 'history' , $granted , true ) ) )
         ) ;
 
         $reflection->getProperty( 'baseUrl'            )->setValue( $controller , 'https://api.example.org' ) ;
         $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias/storages' ) ;
         $reflection->getProperty( 'defaultLang'        )->setValue( $controller , 'fr' ) ;
+        $reflection->getProperty( 'journal'            )->setValue( $controller , $this->journal ) ;
+        $reflection->getProperty( 'model'              )->setValue( $controller , $this->created() ) ;
         $reflection->getProperty( 'storages'           )->setValue( $controller , $this->storages ) ;
 
         return $controller ;
+    }
+
+    /**
+     * The model of the controller, over the same documents : it reads when a storage was made.
+     */
+    private function created() :DocumentsModel
+    {
+        $model = $this->createStub( DocumentsModel::class ) ;
+
+        $model->method( 'get' )->willReturnCallback( fn( array $init = [] ) :?object => $this->model->get( $init ) ) ;
+
+        return $model ;
     }
 
     public function testListsTheActiveStoragesWithoutTheirDirectories() :void
@@ -216,13 +241,46 @@ final class MediaStoragesControllerTest extends TestCase
 
     public function testCanSaysWhatTheCallerMayDo() :void
     {
-        $this->assertSame( [ 'update' => false , 'rules' => false ] , $this->ask( 'get' , key : 'disk' )[ 1 ][ MediaStorage::CAN ] ) ;
-        $this->assertSame( [ 'update' => true  , 'rules' => false ] , $this->ask( 'get' , [ HttpMethod::PATCH ] , 'disk' )[ 1 ][ MediaStorage::CAN ] ) ;
-        $this->assertSame( [ 'update' => true  , 'rules' => true  ] , $this->ask( 'get' , [ HttpMethod::PATCH , 'FIELDS:rules.update' ] , 'disk' )[ 1 ][ MediaStorage::CAN ] ) ;
+        $this->assertSame( [ 'history' => false , 'update' => false , 'rules' => false ] , $this->ask( 'get' , key : 'disk' )[ 1 ][ MediaStorage::CAN ] ) ;
+        $this->assertSame( [ 'history' => false , 'update' => true  , 'rules' => false ] , $this->ask( 'get' , [ HttpMethod::PATCH ] , 'disk' )[ 1 ][ MediaStorage::CAN ] ) ;
+        $this->assertSame( [ 'history' => false , 'update' => true  , 'rules' => true  ] , $this->ask( 'get' , [ HttpMethod::PATCH , 'FIELDS:rules.update' ] , 'disk' )[ 1 ][ MediaStorage::CAN ] ) ;
 
         $this->storages->protect( 'disk' , true ) ;
 
-        $this->assertSame( [ 'update' => true , 'rules' => false ] , $this->ask( 'get' , [ HttpMethod::PATCH , 'FIELDS:rules.update' ] , 'disk' )[ 1 ][ MediaStorage::CAN ] ) ;
+        $this->assertSame( [ 'history' => false , 'update' => true , 'rules' => false ] , $this->ask( 'get' , [ HttpMethod::PATCH , 'FIELDS:rules.update' ] , 'disk' )[ 1 ][ MediaStorage::CAN ] ) ;
+    }
+
+    public function testHistoryReadsTheRoomDayAfterDay() :void
+    {
+        $this->assertSame( 404 , $this->ask( 'history' , key : 'disk' )[ 0 ] , 'without the journal' ) ;
+        $this->assertFalse( $this->ask( 'get' , [ 'history' ] , 'disk' )[ 1 ][ MediaStorage::CAN ][ 'history' ] ) ;
+
+        $this->journal = new MediaHistory( new MediaHistoryModel() ) ;
+
+        foreach ( [ '2030-02-27T03:45:00Z' => 900 , '2030-02-28T03:45:00Z' => 800 , '2030-03-01T03:45:00Z' => 700 ] as $time => $free )
+        {
+            $this->journal->writeMeasure( MediaRoomSubject::STORAGE        , 'disk' , [ MediaRoomField::FREE_BYTES => $free , MediaRoomField::TOTAL_BYTES => 1000 , MediaRoomField::USED_BYTES => 1000 - $free ] , (int) strtotime( $time ) ) ;
+            $this->journal->writeMeasure( MediaRoomSubject::STORAGE_COPIES , 'disk' , [ MediaRoomField::FREE_BYTES => 1 ] , (int) strtotime( $time ) ) ;
+        }
+
+        $this->model->documents[ 'disk' ][ Schema::CREATED ] = '2030-02-28T00:00:00.000Z' ;
+
+        $this->assertSame
+        (
+            [
+                200 ,
+                [
+                    [ 'date' => '2030-02-28' , 'freeBytes' => 800 , 'totalBytes' => 1000 , 'usedBytes' => 200 ] ,
+                    [ 'date' => '2030-03-01' , 'freeBytes' => 700 , 'totalBytes' => 1000 , 'usedBytes' => 300 ] ,
+                ] ,
+            ] ,
+            $this->ask( 'history' , key : 'disk' ) ,
+            'neither its copies, nor the storage that had its key before'
+        ) ;
+        $this->assertSame( [ '2030-02-01' , '2030-03-01' ] , array_column( $this->ask( 'history' , key : 'disk' , query : [ 'by' => 'month' ] )[ 1 ] , 'date' ) ) ;
+        $this->assertSame( 404 , $this->ask( 'history' , key : 'cloud' )[ 0 ] , 'a storage that is not there' ) ;
+        $this->assertTrue( $this->ask( 'get' , [ 'history' ] , 'disk' )[ 1 ][ MediaStorage::CAN ][ 'history' ] ) ;
+        $this->assertFalse( $this->ask( 'get' , key : 'disk' )[ 1 ][ MediaStorage::CAN ][ 'history' ] , 'without the route' ) ;
     }
 
     public function testChangesTheLabels() :void
@@ -277,12 +335,22 @@ final class MediaStoragesControllerTest extends TestCase
      */
     public function testReadsTheStoragesInTheContainer() :void
     {
-        $controller = new MediaStoragesController( ControllerContainer::create( [ MediaStorages::class => $this->storages ] ) , [ MediaStoragesController::STORAGES => MediaStorages::class ] ) ;
+        $controller = new MediaStoragesController
+        (
+            ControllerContainer::create( [ MediaStorages::class => $this->storages , MediaHistory::class => new MediaHistory( new MediaHistoryModel() ) , 'medias:storages' => $this->created() ] ) ,
+            [ Arango::MODEL => 'medias:storages' , MediaStoragesController::JOURNAL => MediaHistory::class , MediaStoragesController::STORAGES => MediaStorages::class , ControllerParam::TIMEZONE => 'Europe/Paris' ]
+        ) ;
         $response   = $controller->get( new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/storages/disk' ) , new SlimResponse() , [ 'id' => 'disk' ] ) ;
 
         $this->assertInstanceOf( Response::class , $response ) ;
         $this->assertSame( 200 , $response->getStatusCode() ) ;
         $this->assertStringContainsString( '"_key":"disk"' , (string) $response->getBody() ) ;
+
+        $response = $controller->history( new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/storages/disk/history' ) , new SlimResponse() , [ 'id' => 'disk' ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+        $this->assertSame( 200 , $response->getStatusCode() , 'and the journal' ) ;
+        $this->assertSame( 'Europe/Paris' , new ReflectionClass( $controller )->getProperty( 'timezone' )->getValue( $controller ) ) ;
     }
 
     public function testNeedsTheStorages() :void

@@ -9,6 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Added
 
+- 2026-12-29 — The measures of a catalogue and of a storage may be read, by day, by week or by month. They were kept every day, and
+  nothing gave them : an interface could tell what a catalogue weighs, never since when.
+  - `MediaCataloguesController::history()` and `MediaStoragesController::history()` answer `GET …/{id}/history`, with `by`, `since`
+    and `until`. Each period has its last measure, and the sum of the media added ; one without a measure is missing.
+  - The option `JOURNAL` of the controllers names the `MediaHistory`, `ControllerParam::TIMEZONE` the timezone the days are cut in.
+    Without the journal, the routes answer `404`.
+  - The history of a catalogue is read with the capability `manage.<key>`. The map `can` of a catalogue and of a storage has one
+    more key, `history`.
+  - The measures older than the catalogue are never read : they are those of another one, destroyed, that had the same key.
 - 2026-12-29 — Every catalogue is measured by the daily diagnosis, and no longer those with a limit only. Nothing told since when
   a catalogue grows : the diagnosis counted them all, then kept the measure of those that have a `maxTotalBytes`.
   - The measure of a catalogue tells more, under the names of its resource : `mediaCount`, `trashCount` and `trashBytes`, beside

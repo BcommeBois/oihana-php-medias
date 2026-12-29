@@ -5,9 +5,11 @@ namespace tests\oihana\medias\controllers ;
 use InvalidArgumentException ;
 use ReflectionClass ;
 
+use oihana\arango\enums\Arango ;
 use oihana\arango\models\Edges ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\enums\CapabilityAction ;
+use oihana\controllers\enums\ControllerParam ;
 use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
@@ -19,12 +21,16 @@ use oihana\medias\embeds\YouTube ;
 use oihana\medias\enums\MediaCatalogueRefusal ;
 use oihana\medias\enums\MediaConfig ;
 use oihana\medias\enums\MediaPropertyField ;
+use oihana\medias\enums\MediaRoomField ;
+use oihana\medias\enums\MediaRoomSubject ;
 use oihana\medias\MediaCatalogueProperties ;
 use oihana\medias\MediaCatalogueRights ;
 use oihana\medias\MediaCatalogues ;
+use oihana\medias\MediaHistory ;
 use oihana\medias\MediaResource ;
 use oihana\medias\MediaResources ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\DocumentsModel ;
 use oihana\models\interfaces\GetModel ;
 use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
@@ -43,6 +49,7 @@ use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response as SlimResponse ;
 
 use tests\oihana\medias\MediaCatalogueRecordsModel ;
+use tests\oihana\medias\MediaHistoryModel ;
 use tests\oihana\medias\MediaPropertiesModel ;
 use tests\oihana\medias\MediaRightsModel ;
 
@@ -79,6 +86,8 @@ final class MediaCataloguesControllerTest extends TestCase
     private MediaCatalogues $catalogues ;
 
     private string $directory ;
+
+    private ?MediaHistory $journal = null ;
 
     private MediaPropertiesModel $model ;
 
@@ -185,6 +194,7 @@ final class MediaCataloguesControllerTest extends TestCase
                     || ( $object === '/medias/catalogues/:id/archive' && $action === HttpMethod::POST && in_array( 'archive' , $granted , true ) )
                     || ( $object === '/medias/catalogues/:id/restore' && $action === HttpMethod::POST && in_array( 'restore' , $granted , true ) )
                     || ( $object === '/medias/catalogues/:id/security' && $action === HttpMethod::PATCH && in_array( 'security' , $granted , true ) )
+                    || ( $object === '/medias/catalogues/:id/history' && $action === HttpMethod::GET && in_array( 'history' , $granted , true ) )
                     || ( $object === '/medias/catalogues/:id/access' && $action === HttpMethod::GET && in_array( 'access' , $granted , true ) )
                 )
                 || ( $object === '/medias' && $action === HttpMethod::GET && in_array( 'reads:' . $userId , $granted , true ) )
@@ -195,10 +205,30 @@ final class MediaCataloguesControllerTest extends TestCase
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias/catalogues' ) ;
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
         $reflection->getProperty( 'defaultLang'        )->setValue( $controller , 'fr' ) ;
+        $reflection->getProperty( 'journal'            )->setValue( $controller , $this->journal ) ;
         $reflection->getProperty( 'medias'             )->setValue( $controller , '/medias' ) ;
+        $reflection->getProperty( 'model'              )->setValue( $controller , $this->created() ) ;
         $reflection->getProperty( 'rights'             )->setValue( $controller , $this->rights ) ;
+        $reflection->getProperty( 'timezone'           )->setValue( $controller , 'Europe/Paris' ) ;
 
         return $this->withAccounts( $controller ) ;
+    }
+
+    /**
+     * The model of the controller, over the same documents : it reads when a catalogue was made.
+     */
+    private function created() :DocumentsModel
+    {
+        $model = $this->createStub( DocumentsModel::class ) ;
+
+        $model->method( 'get' )->willReturnCallback( function( array $init = [] ) :?object
+        {
+            $this->assertArrayHasKey( Schema::CREATED , $init[ Arango::QUERY_FIELDS ] ?? [] , 'the date is asked : the fields of the catalogue leave it out' ) ;
+
+            return $this->model->get( $init ) ;
+        }) ;
+
+        return $model ;
     }
 
     /**
@@ -355,14 +385,14 @@ final class MediaCataloguesControllerTest extends TestCase
     {
         $read = $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::CAN ] ;
 
-        $this->assertSame( [ 'access' => false , 'archive' => false , 'restore' => false , 'upload' => false , 'manage' => false , 'publish' => false , 'update' => false , 'rules' => false , 'security' => false , 'storage' => false ] , $read ) ;
+        $this->assertSame( [ 'access' => false , 'archive' => false , 'restore' => false , 'history' => false , 'upload' => false , 'manage' => false , 'publish' => false , 'update' => false , 'rules' => false , 'security' => false , 'storage' => false ] , $read ) ;
 
         $this->assertFalse( $this->ask( 'get' , [ ...self::READ_ALL , 'archive' , 'access' ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'archive' ] , 'the route of the archive, without managing it' ) ;
         $this->assertFalse( $this->ask( 'get' , [ ...self::READ_ALL , 'restore' ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'restore' ] , 'the route of the restore, without managing it' ) ;
 
         $all = [ ...self::READ_ALL , 'PARAM:upload.posters' , 'PARAM:manage.posters' , 'PARAM:publish.posters' , HttpMethod::PATCH , 'FIELDS:rules.update' , 'FIELDS:storage.update' , 'archive' , 'restore' , 'access' ] ;
 
-        $this->assertSame( [ 'access' => false , 'archive' => true , 'restore' => true , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => true , 'security' => false , 'storage' => true ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'no access without the rights' ) ;
+        $this->assertSame( [ 'access' => false , 'archive' => true , 'restore' => true , 'history' => false , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => true , 'security' => false , 'storage' => true ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'no access without the rights' ) ;
 
         $this->rights() ;
 
@@ -371,7 +401,7 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->catalogues->protect( 'posters' , true ) ;
         $this->catalogues->system( 'posters' , true ) ;
 
-        $this->assertSame( [ 'access' => true , 'archive' => false , 'restore' => false , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => false , 'security' => false , 'storage' => false ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'a system catalogue is never archived' ) ;
+        $this->assertSame( [ 'access' => true , 'archive' => false , 'restore' => false , 'history' => false , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => false , 'security' => false , 'storage' => false ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'a system catalogue is never archived' ) ;
 
         $all = [ ...self::READ_ALL , 'PARAM:upload.drafts' ] ;
 
@@ -683,6 +713,121 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( 200 , $this->ask( 'access' , [ ...self::READ_ALL , 'PARAM:manage.drafts' ] , 'drafts' )[ 0 ] , 'an archived catalogue is read' ) ;
     }
 
+    /**
+     * Gives the controller a journal, with a measure of `posters` at each time : its weight, the media added.
+     *
+     * @param array<string, array{int, int|null}> $measures The measures, by time.
+     */
+    private function measured( array $measures ) :void
+    {
+        $this->journal = new MediaHistory( new MediaHistoryModel() ) ;
+
+        foreach ( $measures as $time => [ $bytes , $added ] )
+        {
+            $room = [ MediaRoomField::USED_BYTES => $bytes , MediaRoomField::MEDIA_COUNT => 3 ] ;
+
+            $this->journal->writeMeasure( MediaRoomSubject::CATALOGUE , 'posters' , $added === null ? $room : [ ...$room , MediaRoomField::ADDED_COUNT => $added ] , (int) strtotime( $time ) ) ;
+        }
+    }
+
+    public function testHistoryReadsWhatTheCatalogueWeighedPeriodAfterPeriod() :void
+    {
+        $this->measured( [ '2030-02-27T03:45:00Z' => [ 10 , null ] , '2030-02-28T03:45:00Z' => [ 20 , 2 ] , '2030-02-28T23:30:00Z' => [ 25 , 1 ] , '2030-03-04T03:45:00Z' => [ 50 , 6 ] ] ) ;
+
+        $manage = [ ...self::READ_ALL , 'PARAM:manage.posters' ] ;
+        $dates  = fn( array $query ) :array => array_column( $this->ask( 'history' , $manage , 'posters' , query : $query )[ 1 ] , 'date' ) ;
+
+        [ $status , $days ] = $this->ask( 'history' , $manage , 'posters' ) ;
+
+        $this->assertSame( 200 , $status ) ;
+        $this->assertSame
+        (
+            [
+                [ 'date' => '2030-02-27' , 'usedBytes' => 10 , 'mediaCount' => 3 ] ,
+                [ 'date' => '2030-02-28' , 'usedBytes' => 20 , 'mediaCount' => 3 , 'addedCount' => 2 ] ,
+                [ 'date' => '2030-03-01' , 'usedBytes' => 25 , 'mediaCount' => 3 , 'addedCount' => 1 ] ,
+                [ 'date' => '2030-03-04' , 'usedBytes' => 50 , 'mediaCount' => 3 , 'addedCount' => 6 ] ,
+            ] ,
+            $days ,
+            'half past midnight in Paris is the day after'
+        ) ;
+        $this->assertSame
+        (
+            [ [ 'date' => '2030-02-01' , 'usedBytes' => 20 , 'mediaCount' => 3 , 'addedCount' => 2 ] , [ 'date' => '2030-03-01' , 'usedBytes' => 50 , 'mediaCount' => 3 , 'addedCount' => 7 ] ] ,
+            $this->ask( 'history' , $manage , 'posters' , query : [ 'by' => 'month' ] )[ 1 ]
+        ) ;
+        $this->assertSame( [ '2030-02-25' , '2030-03-04' ] , $dates( [ 'by' => 'week' ] ) ) ;
+        $this->assertSame( [ '2030-03-01' , '2030-03-04' ] , $dates( [ 'since' => '2030-03-01' ] ) , 'a day starts at midnight in Paris' ) ;
+        $this->assertSame( [ '2030-02-27' , '2030-02-28' ] , $dates( [ 'until' => '2030-03-01' ] ) , 'the last day is not read' ) ;
+        $this->assertCount( 4 , $dates( [ 'by' => '' , 'since' => '' , 'until' => '' ] ) , 'an empty parameter is a missing one' ) ;
+    }
+
+    public function testHistoryNeverReadsTheMeasuresOlderThanTheCatalogue() :void
+    {
+        $this->measured( [ '2030-02-27T03:45:00Z' => [ 10 , null ] , '2030-03-04T03:45:00Z' => [ 50 , 6 ] ] ) ;
+
+        $manage = [ ...self::READ_ALL , 'PARAM:manage.posters' ] ;
+
+        $this->model->documents[ 'posters' ][ Schema::CREATED ] = '2030-03-02T10:00:00.250Z' ;
+
+        $this->assertSame( [ '2030-03-04' ] , array_column( $this->ask( 'history' , $manage , 'posters' )[ 1 ] , 'date' ) , 'those of another one, destroyed, that had its key' ) ;
+        $this->assertSame( [ '2030-03-04' ] , array_column( $this->ask( 'history' , $manage , 'posters' , query : [ 'since' => '2030-01-01' ] )[ 1 ] , 'date' ) , 'even when they are asked' ) ;
+        $this->assertSame( [] , $this->ask( 'history' , $manage , 'posters' , query : [ 'since' => '2030-03-05' ] )[ 1 ] ) ;
+    }
+
+    public function testHistoryNeedsTheJournalAndTheCapabilityThatManagesTheCatalogue() :void
+    {
+        $manage = [ ...self::READ_ALL , 'PARAM:manage.posters' ] ;
+
+        $this->assertSame( 404 , $this->ask( 'history' , $manage , 'posters' )[ 0 ] , 'without the journal' ) ;
+
+        $this->measured( [] ) ;
+
+        $this->assertSame( [ 200 , [] ] , $this->ask( 'history' , $manage , 'posters' ) , 'never measured' ) ;
+        $this->assertSame( 404 , $this->ask( 'history' , [ ...$manage , 'PARAM:catalogue.videos' ] , 'videos' )[ 0 ] , 'a catalogue that is not there' ) ;
+        $this->assertSame( 404 , $this->ask( 'history' , [ 'PARAM:manage.posters' ] , 'posters' )[ 0 ] , 'a catalogue the caller cannot read' ) ;
+        $this->assertRefused( 403 , 'manage' , $this->ask( 'history' , key : 'posters' ) , 'a catalogue the caller does not manage' ) ;
+        $this->assertSame( 200 , $this->ask( 'history' , [ ...self::READ_ALL , 'PARAM:manage.drafts' ] , 'drafts' )[ 0 ] , 'an archived catalogue is read' ) ;
+    }
+
+    public function testCanSaysWhetherTheHistoryIsRead() :void
+    {
+        $can = fn( string ...$granted ) :mixed => $this->ask( 'get' , [ ...self::READ_ALL , ...$granted ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'history' ] ;
+
+        $this->assertFalse( $can( 'PARAM:manage.posters' , 'history' ) , 'without the journal' ) ;
+
+        $this->measured( [] ) ;
+
+        $this->assertTrue ( $can( 'PARAM:manage.posters' , 'history' ) ) ;
+        $this->assertFalse( $can( 'PARAM:manage.posters' ) , 'without the route' ) ;
+        $this->assertFalse( $can( 'history' ) , 'without managing the catalogue' ) ;
+    }
+
+    /**
+     * @param array<string, mixed> $query
+     */
+    #[DataProvider( 'unreadable' )]
+    public function testAParameterOfTheHistoryThatCannotBeReadIsNamed( array $query , string $reason ) :void
+    {
+        $this->measured( [] ) ;
+
+        $this->assertRefused( 422 , $reason , $this->ask( 'history' , [ ...self::READ_ALL , 'PARAM:manage.posters' ] , 'posters' , query : $query ) ) ;
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function unreadable() :iterable
+    {
+        yield 'a period that is not one'      => [ [ 'by'    => 'year'                 ] , 'by'    ] ;
+        yield 'several periods'               => [ [ 'by'    => [ 'day' ]              ] , 'by'    ] ;
+        yield 'a day that does not exist'     => [ [ 'since' => '2030-02-30'           ] , 'since' ] ;
+        yield 'a moment'                      => [ [ 'since' => '2030-02-01T00:00:00Z' ] , 'since' ] ;
+        yield 'a day followed by a null byte' => [ [ 'since' => "2030-02-01\0"         ] , 'since' ] ;
+        yield 'a word'                        => [ [ 'until' => 'tomorrow'             ] , 'until' ] ;
+        yield 'several days'                  => [ [ 'until' => [ '2030-02-01' ]       ] , 'until' ] ;
+    }
+
     public function testAChangeThatWouldBreakAPropertyIsAConflictThatNamesIt() :void
     {
         $properties = new MediaPropertiesModel() ;
@@ -718,6 +863,7 @@ final class MediaCataloguesControllerTest extends TestCase
     public function testTheMethodsOfTheRoutesAreNamed() :void
     {
         $this->assertTrue( method_exists( MediaCataloguesController::class , MediaCataloguesController::ARCHIVE ) ) ;
+        $this->assertTrue( method_exists( MediaCataloguesController::class , MediaCataloguesController::HISTORY ) ) ;
         $this->assertTrue( method_exists( MediaCataloguesController::class , MediaCataloguesController::RESTORE ) ) ;
     }
 
@@ -939,6 +1085,8 @@ final class MediaCataloguesControllerTest extends TestCase
         yield 'no catalogues'   => [ [ MediaCataloguesController::MEDIAS => '/medias' ] , 'needs the catalogues' ] ;
         yield 'no object'       => [ [ MediaCataloguesController::CATALOGUES => 'catalogues' ] , 'needs the object of the media controller' ] ;
         yield 'an empty object' => [ [ MediaCataloguesController::CATALOGUES => 'catalogues' , MediaCataloguesController::MEDIAS => '' ] , 'needs the object of the media controller' ] ;
+        yield 'no such zone'    => [ [ MediaCataloguesController::CATALOGUES => 'catalogues' , MediaCataloguesController::MEDIAS => '/medias' , ControllerParam::TIMEZONE => 'Europe/Nowhere' ] , 'The timezone "Europe/Nowhere" is not one PHP knows.' ] ;
+        yield 'a zone, a list'  => [ [ MediaCataloguesController::CATALOGUES => 'catalogues' , MediaCataloguesController::MEDIAS => '/medias' , ControllerParam::TIMEZONE => [] ] , 'The timezone "array" is not one PHP knows.' ] ;
     }
 
     /**

@@ -211,6 +211,40 @@ fit    = "cover"
 
 > Une règle qui change ne casse jamais l'existant : un média que son catalogue ne prendrait plus reste lisible, et garde ses liens. La règle s'applique aux gestes suivants. `GET /medias?admitted=false` donne la liste de ces médias.
 
+## La courbe d'un catalogue
+
+Le [docteur](commands.md#le-docteur) mesure chaque catalogue à son passage. `MediaCataloguesController::history()` rend ces mesures, et `MediaStoragesController::history()` celles d'un stockage :
+
+```
+GET /medias/catalogues/posters/history?by=month&since=2030-02-01
+```
+
+```json
+[
+  { "date" : "2030-02-01" , "usedBytes" : 2147483648 , "mediaCount" : 610 , "trashCount" : 4 , "trashBytes" : 9437184  , "addedCount" : 22  } ,
+  { "date" : "2030-03-01" , "usedBytes" : 6227702579 , "mediaCount" : 748 , "trashCount" : 6 , "trashBytes" : 12582912 , "addedCount" : 140 }
+]
+```
+
+| Paramètre | Ce qu'il dit |
+|---|---|
+| `by` | `day` (par défaut), `week` ou `month`. `date` est le premier jour de la période : une semaine commence le lundi |
+| `since`, `until` | Des jours, comme `2030-02-01`. Celui d'`until` n'est pas lu |
+
+- Les poids et les nombres sont ceux de la dernière mesure de la période. Les médias ajoutés (`addedCount`) s'additionnent.
+- Une période sans mesure est absente : elle ne vaut pas zéro.
+- `since` et `until` coupent où ils tombent : avec `by=month`, un mois commencé avant `since` ne compte que ses mesures à partir de ce jour.
+- Un catalogue détruit puis recréé avec la même clé repart de zéro : les mesures plus anciennes que lui ne sont pas lues.
+
+Pour ouvrir ces routes, donnez le journal aux contrôleurs, et le fuseau où les jours sont coupés :
+
+```php
+MediaCataloguesController::JOURNAL => MediaHistory::class ,
+ControllerParam::TIMEZONE          => 'Europe/Paris' ,
+```
+
+Lire la courbe d'un catalogue demande le droit de la route et la capacité `manage.<clé>` ; celle d'un stockage, le droit de la route. La clé `history` de `can` dit si l'appelant la lit.
+
 ## Voir aussi
 
 - Sources : [`Catalogue`](../../src/oihana/medias/Catalogue.php), [`Catalogues`](../../src/oihana/medias/Catalogues.php), [`MediaRecorder`](../../src/oihana/medias/MediaRecorder.php), [`MediaTypes`](../../src/oihana/medias/MediaTypes.php).

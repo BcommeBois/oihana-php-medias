@@ -92,6 +92,8 @@ Avec un `MediaRoomAlerter`, chaque passage ajoute aussi une mesure par catalogue
 
 Un média déplacé d'un autre catalogue n'est pas compté dans `addedCount`. On ne peut donc pas déduire de ces nombres combien de médias ont été supprimés.
 
+Ces mesures se lisent ensuite par jour, par semaine ou par mois : voir [la courbe d'un catalogue](catalogues.md#la-courbe-dun-catalogue).
+
 ## Les tâches à planifier
 
 | Commande | Rythme conseillé |

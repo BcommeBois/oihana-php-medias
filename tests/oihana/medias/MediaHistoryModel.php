@@ -10,8 +10,8 @@ use oihana\models\interfaces\ListModel ;
 use org\schema\constants\Schema ;
 
 /**
- * A journal of the media library in memory : it keeps the lines inserted, and gives the last one of a kind, as the
- * collection sorted on `startTime` would.
+ * A journal of the media library in memory : it keeps the lines inserted, and gives those of a kind between two moments,
+ * sorted on `startTime`, as the collection would.
  */
 final class MediaHistoryModel implements InsertModel , ListModel
 {
@@ -58,22 +58,25 @@ final class MediaHistoryModel implements InsertModel , ListModel
         $this->calls[] = $init ;
 
         $binds = $init[ Arango::BINDS ] ?? [] ;
-        $found = null ;
+        $since = $binds[ MediaHistory::BIND_SINCE ] ?? null ;
+        $until = $binds[ MediaHistory::BIND_UNTIL ] ?? null ;
+        $sort  = (string) ( $init[ Arango::SORT ] ?? Schema::START_TIME ) ;
 
-        foreach ( $this->lines as $line )
+        $found = array_values( array_filter( $this->lines , static fn( array $line ) :bool =>
+            ( $line[ Schema::OBJECT ][ Schema::ID ] ?? null ) === ( $binds[ MediaHistory::BIND_KEY ] ?? null )
+            && ( $line[ Schema::ADDITIONAL_TYPE ] ?? null ) === ( $binds[ MediaHistory::BIND_KIND ] ?? null )
+            && ( $line[ Schema::OBJECT ][ Schema::AT_TYPE ] ?? null ) === ( $binds[ MediaHistory::BIND_SUBJECT ] ?? null )
+            && ( $since === null || $line[ Schema::START_TIME ] >= $since )
+            && ( $until === null || $line[ Schema::START_TIME ] <  $until )
+        ) ) ;
+
+        usort( $found , static fn( array $a , array $b ) :int => strcmp( $a[ Schema::START_TIME ] , $b[ Schema::START_TIME ] ) ) ;
+
+        if ( str_starts_with( $sort , '-' ) )
         {
-            if
-            (
-                ( $line[ Schema::OBJECT ][ Schema::ID ] ?? null ) === ( $binds[ MediaHistory::BIND_KEY ] ?? null )
-                && ( $line[ Schema::ADDITIONAL_TYPE ] ?? null ) === ( $binds[ MediaHistory::BIND_KIND ] ?? null )
-                && ( $line[ Schema::OBJECT ][ Schema::AT_TYPE ] ?? null ) === ( $binds[ MediaHistory::BIND_SUBJECT ] ?? null )
-                && ( $found === null || $line[ Schema::START_TIME ] >= $found[ Schema::START_TIME ] )
-            )
-            {
-                $found = $line ;
-            }
+            $found = array_reverse( $found ) ;
         }
 
-        return $found === null ? [] : [ json_decode( (string) json_encode( $found ) ) ] ;
+        return array_map( static fn( array $line ) :object => json_decode( (string) json_encode( $line ) ) , array_slice( $found , 0 , $init[ Arango::LIMIT ] ?? null ) ) ;
     }
 }

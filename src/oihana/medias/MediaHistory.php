@@ -18,6 +18,8 @@ use org\schema\constants\Schema ;
 
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
+use function oihana\arango\db\operators\greaterThanOrEqual ;
+use function oihana\arango\db\operators\lessThan ;
 use function oihana\core\strings\key ;
 
 /**
@@ -40,8 +42,8 @@ use function oihana\core\strings\key ;
  * }
  * ```
  *
- * The last line of a kind is read by its time : the model of the collection must allow the sort on `startTime`
- * ({@see self::SORTABLE}), and an index on `[ object.id , additionalType , startTime ]` keeps it cheap.
+ * The lines are read by their time, the last one of a kind or the measures between two dates : the model of the collection
+ * must allow the sort on `startTime` ({@see self::SORTABLE}), and an index on `[ object.id , additionalType , startTime ]` keeps it cheap.
  *
  * @author  Marc Alcaraz
  * @package oihana\medias
@@ -83,9 +85,19 @@ final class MediaHistory
     public const string BIND_KIND = 'mediaHistoryKind' ;
 
     /**
+     * The bind variable of the time the lines are read from.
+     */
+    public const string BIND_SINCE = 'mediaHistorySince' ;
+
+    /**
      * The bind variable of what the line is about : a value of {@see MediaRoomSubject}.
      */
     public const string BIND_SUBJECT = 'mediaHistorySubject' ;
+
+    /**
+     * The bind variable of the time the lines are read to.
+     */
+    public const string BIND_UNTIL = 'mediaHistoryUntil' ;
 
     /**
      * The seconds of a day.
@@ -150,6 +162,44 @@ final class MediaHistory
     }
 
     /**
+     * Returns the measures of a storage, of its copies or of a catalogue, the oldest first.
+     *
+     * @param string   $subject What it is : a value of {@see MediaRoomSubject}.
+     * @param string   $key     Its key.
+     * @param int|null $since   The Unix time the measures are read from, included ; from the first one when null.
+     * @param int|null $until   The Unix time they are read to, excluded ; to the last one when null.
+     *
+     * @return list<object> The lines.
+     *
+     * @throws BindException
+     */
+    public function measures( string $subject , string $key , ?int $since = null , ?int $until = null ) :array
+    {
+        $binds      = [] ;
+        $conditions = self::about( MediaHistoryType::ROOM , $subject , $key , $binds ) ;
+        $time       = key( Schema::START_TIME , AQL::DOC ) ;
+
+        if ( $since !== null )
+        {
+            $conditions[] = greaterThanOrEqual( $time , aqlBind( gmdate( Iso8601Format::DATE_TIME_ZULU , $since ) , $binds , self::BIND_SINCE ) ) ;
+        }
+
+        if ( $until !== null )
+        {
+            $conditions[] = lessThan( $time , aqlBind( gmdate( Iso8601Format::DATE_TIME_ZULU , $until ) , $binds , self::BIND_UNTIL ) ) ;
+        }
+
+        $lines = $this->model->list
+        ([
+            Arango::CONDITIONS => $conditions ,
+            Arango::BINDS      => $binds ,
+            Arango::SORT       => Schema::START_TIME ,
+        ]) ;
+
+        return array_values( array_filter( $lines , is_object( ... ) ) ) ;
+    }
+
+    /**
      * Returns the Unix time of a line ; null when it has none that can be read.
      *
      * @param object|null $line The line.
@@ -195,6 +245,31 @@ final class MediaHistory
     }
 
     /**
+     * Returns the conditions that keep the lines of a kind about a storage, its copies or a catalogue.
+     *
+     * @param string                  $kind    The kind : a value of {@see MediaHistoryType}.
+     * @param string                  $subject What it is about : a value of {@see MediaRoomSubject}.
+     * @param string                  $key     Its key.
+     * @param array<array-key, mixed> $binds   The bind variables of the query (by reference), completed.
+     *
+     * @return list<string>
+     *
+     * @throws BindException
+     */
+    private static function about( string $kind , string $subject , string $key , array &$binds ) :array
+    {
+        // `@type` between grave accents : bare, AQL reads it as a bind parameter.
+        $type = Schema::OBJECT . Char::DOT . Char::GRAVE_ACCENT . Schema::AT_TYPE . Char::GRAVE_ACCENT ;
+
+        return
+        [
+            equal( key( Schema::OBJECT . Char::DOT . Schema::ID , AQL::DOC ) , aqlBind( $key     , $binds , self::BIND_KEY     ) ) ,
+            equal( key( Schema::ADDITIONAL_TYPE                 , AQL::DOC ) , aqlBind( $kind    , $binds , self::BIND_KIND    ) ) ,
+            equal( key( $type                                   , AQL::DOC ) , aqlBind( $subject , $binds , self::BIND_SUBJECT ) ) ,
+        ] ;
+    }
+
+    /**
      * Returns the last line of a kind about a storage, its copies or a catalogue.
      *
      * @param string $kind    The kind : a value of {@see MediaHistoryType}.
@@ -207,22 +282,15 @@ final class MediaHistory
      */
     private function last( string $kind , string $subject , string $key ) :?object
     {
-        $binds = [] ;
-
-        // `@type` between grave accents : bare, AQL reads it as a bind parameter.
-        $type = Schema::OBJECT . Char::DOT . Char::GRAVE_ACCENT . Schema::AT_TYPE . Char::GRAVE_ACCENT ;
+        $binds      = [] ;
+        $conditions = self::about( $kind , $subject , $key , $binds ) ;
 
         $lines = $this->model->list
         ([
-            Arango::CONDITIONS =>
-            [
-                equal( key( Schema::OBJECT . Char::DOT . Schema::ID , AQL::DOC ) , aqlBind( $key     , $binds , self::BIND_KEY     ) ) ,
-                equal( key( Schema::ADDITIONAL_TYPE                 , AQL::DOC ) , aqlBind( $kind    , $binds , self::BIND_KIND    ) ) ,
-                equal( key( $type                                   , AQL::DOC ) , aqlBind( $subject , $binds , self::BIND_SUBJECT ) ) ,
-            ] ,
-            Arango::BINDS => $binds ,
-            Arango::SORT  => Char::HYPHEN . Schema::START_TIME ,
-            Arango::LIMIT => 1 ,
+            Arango::CONDITIONS => $conditions ,
+            Arango::BINDS      => $binds ,
+            Arango::SORT       => Char::HYPHEN . Schema::START_TIME ,
+            Arango::LIMIT      => 1 ,
         ]) ;
 
         $line = $lines[ 0 ] ?? null ;

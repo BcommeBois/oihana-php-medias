@@ -8,7 +8,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  * What the caller may do with a catalogue : the keys of its `can` map, as the routes of the catalogues serve it.
  *
  * ```json
- * "can" : { "access" : false , "archive" : false , "restore" : false , "upload" : true , "manage" : true , "publish" : false , "update" : true , "rules" : false , "storage" : false }
+ * "can" : { "access" : false , "archive" : false , "restore" : false , "history" : false , "upload" : true , "manage" : true , "publish" : false , "update" : true , "rules" : false , "storage" : false }
  * ```
  *
  * @author  Marc Alcaraz
@@ -29,6 +29,12 @@ class MediaCatalogueCan
      * catalogue that is not a system catalogue. Opening it again is {@see self::RESTORE}.
      */
     public const string ARCHIVE = 'archive' ;
+
+    /**
+     * Whether the caller may read the measures of the catalogue, day after day : the route `…/history`, and the capability
+     * `manage.<key>`.
+     */
+    public const string HISTORY = 'history' ;
 
     /**
      * Whether the caller may manage its media : the capability `manage.<key>`.
