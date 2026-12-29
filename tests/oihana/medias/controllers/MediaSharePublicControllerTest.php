@@ -188,11 +188,11 @@ final class MediaSharePublicControllerTest extends TestCase
 
         $this->folders = new MediaPublicModel
         ([
-            '200' => [ 'name' => 'Decks'  , 'isPartOf' => '100' , 'ancestors' => [ '100' ]         ] ,
-            '210' => [ 'name' => 'Oak'    , 'isPartOf' => '200' , 'ancestors' => [ '100' , '200' ] ] ,
-            '220' => [ 'name' => 'Prices' , 'isPartOf' => '200' , 'ancestors' => [ '100' , '200' ] , 'closedIn' => '220' ] ,
-            '230' => [ 'name' => 'Others' , 'isPartOf' => '100' , 'ancestors' => [ '100' ]         ] ,
-            '100' => [ 'name' => 'Secret' , 'isPartOf' => null  , 'ancestors' => []                ] ,
+            '200' => [ 'name' => 'Decks'  , 'catalogue' => 'posters' , 'isPartOf' => '100' , 'ancestors' => [ '100' ]         ] ,
+            '210' => [ 'name' => 'Oak'    , 'catalogue' => 'posters' , 'isPartOf' => '200' , 'ancestors' => [ '100' , '200' ] ] ,
+            '220' => [ 'name' => 'Prices' , 'catalogue' => 'posters' , 'isPartOf' => '200' , 'ancestors' => [ '100' , '200' ] , 'closedIn' => '220' ] ,
+            '230' => [ 'name' => 'Others' , 'catalogue' => 'posters' , 'isPartOf' => '100' , 'ancestors' => [ '100' ]         ] ,
+            '100' => [ 'name' => 'Secret' , 'catalogue' => 'posters' , 'isPartOf' => null  , 'ancestors' => []                ] ,
         ]) ;
     }
 
@@ -1348,6 +1348,7 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertSame( [ '100046' , '210' , [ '200' , '210' ] ] , [ $lines[ 2 ][ 'media' ] , $lines[ 2 ][ 'folder' ] , $lines[ 2 ][ 'ancestors' ] ] ) ;
         $this->assertSame( (int) $file->getHeaderLine( 'Content-Length' ) , $lines[ 2 ][ 'bytes' ] ) ;
         $this->assertSame( [ 3 , strlen( (string) $archive->getBody() ) , null , [ '100' , '200' ] ] , [ $lines[ 3 ][ 'files' ] , $lines[ 3 ][ 'bytes' ] , $lines[ 3 ][ 'media' ] , $lines[ 3 ][ 'ancestors' ] ] ) ;
+        $this->assertSame( array_fill( 0 , 7 , 'posters' ) , array_column( $lines , 'catalogue' ) , 'every line names the catalogue, the archive too' ) ;
         $this->assertSame( 3 , $lines[ 6 ][ 'attempts' ] ) ;
         $this->assertStringNotContainsString( $token , (string) json_encode( $lines ) , 'nor the token' ) ;
     }

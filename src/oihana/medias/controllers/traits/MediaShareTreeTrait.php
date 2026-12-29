@@ -71,13 +71,15 @@ trait MediaShareTreeTrait
     public const string BIND_UNDER = 'mediaSharePublicUnder' ;
 
     /**
-     * The fields read of a folder ; `ancestors` and `closedIn` are never served.
+     * The fields read of a folder ; `ancestors`, `catalogue` and `closedIn` are never served : the journal needs the
+     * catalogue.
      */
     public const array FOLDER_FIELDS =
     [
         Schema::_KEY         => Filter::DEFAULT ,
         Schema::NAME         => Filter::DEFAULT ,
         MediaProp::ANCESTORS => Filter::DEFAULT ,
+        MediaProp::CATALOGUE => Filter::DEFAULT ,
         MediaProp::CLOSED_IN => Filter::DEFAULT ,
     ] ;
 
