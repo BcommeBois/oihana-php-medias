@@ -4,6 +4,7 @@ namespace tests\oihana\medias ;
 
 use InvalidArgumentException ;
 use RuntimeException ;
+use Stringable ;
 
 use oihana\files\storage\DiskStorage ;
 use oihana\medias\diagnosis\CatalogueRoom ;
@@ -22,6 +23,8 @@ use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
+
+use Psr\Log\AbstractLogger ;
 
 use Symfony\Component\Mailer\Envelope ;
 use Symfony\Component\Mailer\MailerInterface ;
@@ -256,7 +259,105 @@ final class MediaRoomAlerterTest extends TestCase
         $this->assertSame( MediaRoomSubject::CATALOGUE , $this->model->lines[ 0 ][ Schema::OBJECT ][ Schema::AT_TYPE ] ) ;
     }
 
-    public function testOnlyWhatTellsItsRoomIsMeasured() :void
+    public function testEveryCatalogueIsMeasuredWithItsMedia() :void
+    {
+        $diagnosis = new MediaDiagnosis( catalogues : [ 'library' => new CatalogueRoom( records : 12 , bytes : 700 , trashedRecords : 2 , trashedBytes : 50 ) ] ) ;
+
+        $this->assertTrue( $this->alerter()->diagnosed( $diagnosis , $this->storages() ) ) ;
+
+        $this->assertSame( [] , $this->emails , 'no limit, no email' ) ;
+        $this->assertSame
+        (
+            [ MediaRoomField::USED_BYTES => 700 , MediaRoomField::MEDIA_COUNT => 10 , MediaRoomField::TRASH_COUNT => 2 , MediaRoomField::TRASH_BYTES => 50 ] ,
+            $this->model->lines[ 0 ][ Schema::RESULT ]
+        ) ;
+    }
+
+    public function testACatalogueThatLosesItsLimitIsMeasuredAndTellsNobody() :void
+    {
+        $alerter = $this->alerter() ;
+        $alerter->diagnosed( $this->diagnosis( catalogueBytes : 92 * self::GB ) , $this->storages() ) ;
+
+        $this->assertCount( 1 , $this->emails ) ;
+        $this->assertSame
+        (
+            [ MediaRoomField::CASE , MediaRoomField::USED_BYTES , MediaRoomField::LIMIT_BYTES , MediaRoomField::SINCE ] ,
+            array_keys( (array) $this->model->lines[ 1 ][ Schema::RESULT ] ) ,
+            'the line of an email keeps what the email says'
+        ) ;
+
+        $this->now += 86400 ;
+        $alerter->diagnosed( new MediaDiagnosis( catalogues : [ 'library' => new CatalogueRoom( records : 3 , bytes : 92 * self::GB ) ] ) , $this->storages() ) ;
+
+        $this->assertCount( 1 , $this->emails ) ;
+        $this->assertCount( 3 , $this->model->lines ) ;
+        $this->assertSame( MediaHistoryType::ROOM , $this->model->lines[ 2 ][ Schema::ADDITIONAL_TYPE ] ) ;
+    }
+
+    public function testTheMediaThatEnteredAreCountedFromTheMeasureBeforeToTheTimeOfTheCount() :void
+    {
+        $asked   = [] ;
+        $alerter = $this->alerter() ;
+        $added   = function( string $catalogue , int $from , int $to ) use ( &$asked ) :int
+        {
+            $asked[] = [ $catalogue , $from , $to ] ;
+            return 7 ;
+        } ;
+
+        $measure = fn( int $countedAt ) :bool => $alerter->diagnosed
+        (
+            new MediaDiagnosis( catalogues : [ 'library' => new CatalogueRoom( records : 3 , bytes : 9 ) ] , countedAt : $countedAt ) ,
+            $this->storages() ,
+            $added
+        ) ;
+
+        $measure( self::NOW - 600 ) ;
+
+        $this->assertSame( [] , $asked , 'nothing before the first measure' ) ;
+        $this->assertSame( '2026-12-18T07:50:00Z' , $this->model->lines[ 0 ][ Schema::START_TIME ] , 'the time of the count, not of the writing' ) ;
+
+        $measure( self::NOW - 60 ) ;
+        $measure( self::NOW - 60 ) ;
+        $measure( self::NOW - 90 ) ;
+
+        $this->assertSame( [ [ 'library' , self::NOW - 600 , self::NOW - 60 ] ] , $asked , 'neither twice at the same time, nor back in time' ) ;
+        $this->assertSame
+        (
+            [ null , 7 , 0 , 0 ] ,
+            array_map( static fn( array $line ) :mixed => ( (array) $line[ Schema::RESULT ] )[ MediaRoomField::ADDED_COUNT ] ?? null , $this->model->lines )
+        ) ;
+    }
+
+    public function testAMediaCountThatFailsNeverStopsTheMeasure() :void
+    {
+        $logger = new class extends AbstractLogger
+        {
+            /**
+             * @var list<string>
+             */
+            public array $logged = [] ;
+
+            public function log( $level , string|Stringable $message , array $context = [] ) :void
+            {
+                $this->logged[] = (string) $message ;
+            }
+        } ;
+
+        $history   = new MediaHistory( $this->model , clock : fn() => $this->now ) ;
+        $alerter   = new MediaRoomAlerter( $history , logger : $logger , clock : fn() => $this->now ) ;
+        $diagnosis = new MediaDiagnosis( catalogues : [ 'library' => new CatalogueRoom( records : 3 , bytes : 9 ) ] ) ;
+        $failing   = static fn( string $catalogue , int $from , int $to ) :int => throw new RuntimeException( 'The base is down.' ) ;
+
+        $alerter->diagnosed( $diagnosis , $this->storages() , $failing ) ;
+        $this->now += 60 ;
+
+        $this->assertTrue( $alerter->diagnosed( $diagnosis , $this->storages() , $failing ) ) ;
+        $this->assertSame( [ 'The media that entered the catalogue "library" cannot be counted : The base is down.' ] , $logger->logged ) ;
+        $this->assertSame( 3 , $this->model->lines[ 1 ][ Schema::RESULT ][ MediaRoomField::MEDIA_COUNT ] ) ;
+        $this->assertArrayNotHasKey( MediaRoomField::ADDED_COUNT , $this->model->lines[ 1 ][ Schema::RESULT ] , 'not known is not zero' ) ;
+    }
+
+    public function testAStorageThatTellsNoRoomIsNotMeasured() :void
     {
         $diagnosis = new MediaDiagnosis
         (
@@ -277,7 +378,7 @@ final class MediaRoomAlerterTest extends TestCase
         $measured = array_map( static fn( array $line ) :mixed => $line[ Schema::OBJECT ][ Schema::ID ] ?? null , $this->model->lines ) ;
 
         $this->assertCount( 2 , $this->emails ) ;
-        $this->assertSame( [ 'disk' , 'library' ] , array_values( array_unique( $measured ) ) ) ;
+        $this->assertSame( [ 'disk' , 'former' , 'library' ] , array_values( array_unique( $measured ) ) ) ;
     }
 
     public function testAnUnknownTimezoneIsRefused() :void

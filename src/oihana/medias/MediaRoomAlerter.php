@@ -40,8 +40,10 @@ use function oihana\masking\maskEmailsIn ;
  * - **normal** — the diagnosis finds above its threshold what had alerted or refused : one email, which says since when.
  *
  * Every measure and every email is written in the journal ({@see MediaHistory}), where the trend, the delay and the
- * state of an alert are read again. The recipients are those of the media library when it names some, else those of
- * the alerts of the scheduled jobs ; `enabled`, the environment and the machine are always those of the alerts.
+ * state of an alert are read again. A catalogue without a `maxTotalBytes` is measured as the others, and alerts nobody.
+ *
+ * The recipients are those of the media library when it names some, else those of the alerts of the scheduled jobs ;
+ * `enabled`, the environment and the machine are always those of the alerts.
  *
  * **It never throws** : an email that cannot leave, or a journal that cannot be written, is logged — a refused file is
  * answered `507` all the same.
@@ -119,17 +121,22 @@ final class MediaRoomAlerter
     private string $timezone ;
 
     /**
-     * Measures the room a diagnosis found, writes it in the journal, and sends the emails it calls for : an alert for
-     * each storage and each catalogue under its threshold, a return to normal for each one back above it.
+     * Writes in the journal the room a diagnosis found, and sends the emails it calls for : an alert for each storage and
+     * each catalogue under its threshold, a return to normal for each one back above it.
      *
-     * @param MediaDiagnosis $diagnosis The diagnosis.
-     * @param Storages       $storages  The storages, whose thresholds are read.
+     * Every catalogue is written, with its media : a curve needs those without a limit too, and those archived.
+     *
+     * @param MediaDiagnosis                      $diagnosis The diagnosis.
+     * @param Storages                            $storages  The storages, whose thresholds are read.
+     * @param callable(string, int, int):int|null $added     Counts the media that entered a catalogue from a Unix time,
+     *                                                       included, to another, excluded ; null : they are not counted.
      *
      * @return bool Whether every email that had to leave left — false tells the caller to alert by itself.
      */
-    public function diagnosed( MediaDiagnosis $diagnosis , Storages $storages ) :bool
+    public function diagnosed( MediaDiagnosis $diagnosis , Storages $storages , ?callable $added = null ) :bool
     {
         $sent = true ;
+        $time = $diagnosis->countedAt ?? $this->now() ;
 
         foreach ( $diagnosis->storages as $key => $room )
         {
@@ -138,27 +145,53 @@ final class MediaRoomAlerter
                 continue ;
             }
 
+            $key      = (string) $key ;
+            $previous = $this->previous( MediaRoomSubject::STORAGE , $key ) ;
+            $measure  =
+            [
+                MediaRoomField::FREE_BYTES  => $room->free  ,
+                MediaRoomField::TOTAL_BYTES => $room->total ,
+                MediaRoomField::USED_BYTES  => $room->bytes ,
+            ] ;
+
+            $this->journal( fn() => $this->history->writeMeasure( MediaRoomSubject::STORAGE , $key , $measure , $time ) ) ;
+
             $sent = $this->check
             (
                 subject  : MediaRoomSubject::STORAGE ,
-                key      : (string) $key ,
-                measure  :
-                [
-                    MediaRoomField::FREE_BYTES  => $room->free  ,
-                    MediaRoomField::TOTAL_BYTES => $room->total ,
-                    MediaRoomField::USED_BYTES  => $room->bytes ,
-                ] ,
-                short    : $room->free < ( $storages->alertFreeBytes( (string) $key ) ?? PHP_INT_MIN ) ,
+                key      : $key ,
+                measure  : $measure ,
+                previous : $previous ,
+                short    : $room->free < ( $storages->alertFreeBytes( $key ) ?? PHP_INT_MIN ) ,
                 limits   :
                 [
-                    MediaRoomField::LIMIT_BYTES => $storages->alertFreeBytes( (string) $key ) ,
-                    MediaConfig::MIN_FREE_BYTES => $storages->minFreeBytes  ( (string) $key ) ,
+                    MediaRoomField::LIMIT_BYTES => $storages->alertFreeBytes( $key ) ,
+                    MediaConfig::MIN_FREE_BYTES => $storages->minFreeBytes  ( $key ) ,
                 ] ,
             ) && $sent ;
         }
 
         foreach ( $diagnosis->catalogues as $key => $room )
         {
+            $key      = (string) $key ;
+            $previous = $this->previous( MediaRoomSubject::CATALOGUE , $key ) ;
+            $measure  =
+            [
+                MediaRoomField::USED_BYTES  => $room->bytes ,
+                MediaRoomField::MEDIA_COUNT => $room->records - $room->trashedRecords ,
+                MediaRoomField::TRASH_COUNT => $room->trashedRecords ,
+                MediaRoomField::TRASH_BYTES => $room->trashedBytes ,
+            ] ;
+
+            $entered = $this->entered( $added , $key , MediaHistory::timeOf( $previous ) , $time ) ;
+
+            if ( $entered !== null )
+            {
+                $measure[ MediaRoomField::ADDED_COUNT ] = $entered ;
+            }
+
+            $this->journal( fn() => $this->history->writeMeasure( MediaRoomSubject::CATALOGUE , $key , $measure , $time ) ) ;
+
             if ( $room->maxTotalBytes === null )
             {
                 continue ;
@@ -167,8 +200,9 @@ final class MediaRoomAlerter
             $sent = $this->check
             (
                 subject  : MediaRoomSubject::CATALOGUE ,
-                key      : (string) $key ,
+                key      : $key ,
                 measure  : [ MediaRoomField::USED_BYTES => $room->bytes ] ,
+                previous : $previous ,
                 short    : ( $room->share() ?? 0 ) >= MediaDoctor::ALERT_RATIO ,
                 limits   : [ MediaRoomField::LIMIT_BYTES => $room->maxTotalBytes ] ,
             ) && $sent ;
@@ -225,20 +259,20 @@ final class MediaRoomAlerter
     }
 
     /**
-     * Writes a measure, and sends the alert or the return to normal it calls for.
+     * Sends the alert or the return to normal a measure calls for.
      *
-     * @param array<string, int|null> $measure What was measured.
-     * @param bool                    $short   Whether it is under its threshold.
-     * @param array<string, int|null> $limits  Its thresholds.
+     * @param string                  $subject  What was measured : a value of {@see MediaRoomSubject}.
+     * @param string                  $key      Its key.
+     * @param array<string, int|null> $measure  What the email tells of the measure.
+     * @param object|null             $previous The measure before, for the trend.
+     * @param bool                    $short    Whether it is under its threshold.
+     * @param array<string, int|null> $limits   Its thresholds.
      *
      * @return bool Whether the email that had to leave left.
      */
-    private function check( string $subject , string $key , array $measure , bool $short , array $limits ) :bool
+    private function check( string $subject , string $key , array $measure , ?object $previous , bool $short , array $limits ) :bool
     {
-        $previous = $this->read( fn() => $this->history->lastMeasure( $subject , $key ) ) ;
-        $last     = $this->read( fn() => $this->history->lastAlert  ( $subject , $key ) ) ;
-
-        $this->journal( fn() => $this->history->writeMeasure( $subject , $key , $measure ) ) ;
+        $last = $this->read( fn() => $this->history->lastAlert( $subject , $key ) ) ;
 
         $lasting = in_array( self::result( $last , MediaRoomField::CASE ) , [ MediaRoomCase::ALERT , MediaRoomCase::REFUSED ] , true ) ;
         $since   = $lasting ? ( self::result( $last , MediaRoomField::SINCE ) ) : null ;
@@ -265,6 +299,10 @@ final class MediaRoomAlerter
 
     /**
      * A date, in the timezone of the email.
+     *
+     * @param int $time Its Unix time.
+     *
+     * @return string
      */
     private function date( int $time ) :string
     {
@@ -273,7 +311,40 @@ final class MediaRoomAlerter
 
 
     /**
+     * Counts the media that entered a catalogue since its measure before ; a count that fails is logged, and tells nothing.
+     *
+     * @param callable(string, int, int):int|null $added Counts them.
+     * @param string                              $key   The key of the catalogue.
+     * @param int|null                            $since The Unix time of the measure before ; null when there is none.
+     * @param int                                 $time  The Unix time of this one.
+     *
+     * @return int|null Null when they are not known : a first measure, no counter, or a count that failed.
+     */
+    private function entered( ?callable $added , string $key , ?int $since , int $time ) :?int
+    {
+        if ( $added === null || $since === null )
+        {
+            return null ;
+        }
+
+        try
+        {
+            return $since < $time ? $added( $key , $since , $time ) : 0 ;
+        }
+        catch ( Throwable $exception )
+        {
+            $this->logger?->warning( sprintf( 'The media that entered the catalogue "%s" cannot be counted : %s' , $key , $exception->getMessage() ) ) ;
+
+            return null ;
+        }
+    }
+
+    /**
      * Writes in the journal ; a failure is logged.
+     *
+     * @param callable():void $write What writes.
+     *
+     * @return void
      */
     private function journal( callable $write ) :void
     {
@@ -291,7 +362,12 @@ final class MediaRoomAlerter
     /**
      * The lines of the email.
      *
-     * @param array<string, int|null> $room
+     * @param string                  $subject     What it is about : a value of {@see MediaRoomSubject}.
+     * @param string                  $key         Its key.
+     * @param string                  $case        The case : a value of {@see MediaRoomCase}.
+     * @param array<string, int|null> $room        The room and its thresholds : fields of {@see MediaRoomField}.
+     * @param object|null             $previous    The measure before.
+     * @param string                  $environment The environment printed.
      *
      * @return list<string>
      */
@@ -364,6 +440,8 @@ final class MediaRoomAlerter
 
     /**
      * The current Unix time.
+     *
+     * @return int
      */
     private function now() :int
     {
@@ -372,7 +450,24 @@ final class MediaRoomAlerter
 
 
     /**
+     * The measure before of a storage or of a catalogue ; null when there is none, or when it cannot be read.
+     *
+     * @param string $subject What it is : a value of {@see MediaRoomSubject}.
+     * @param string $key     Its key.
+     *
+     * @return object|null
+     */
+    private function previous( string $subject , string $key ) :?object
+    {
+        return $this->read( fn() => $this->history->lastMeasure( $subject , $key ) ) ;
+    }
+
+    /**
      * Reads the journal ; a failure is logged, and reads as nothing.
+     *
+     * @param callable():mixed $read What reads.
+     *
+     * @return object|null The line ; null when there is none.
      */
     private function read( callable $read ) :?object
     {
@@ -392,6 +487,8 @@ final class MediaRoomAlerter
     /**
      * The recipients of a list, trimmed ; what is not an address is left out.
      *
+     * @param mixed $emails The list.
+     *
      * @return list<string>
      */
     private static function recipients( mixed $emails ) :array
@@ -404,6 +501,11 @@ final class MediaRoomAlerter
 
     /**
      * A field of the `result` of a line of the journal ; null when the line, or the field, is missing.
+     *
+     * @param object|null $line  The line.
+     * @param string      $field The field : one of {@see MediaRoomField}.
+     *
+     * @return mixed
      */
     private static function result( ?object $line , string $field ) :mixed
     {
@@ -420,7 +522,11 @@ final class MediaRoomAlerter
     /**
      * Sends the email of a refusal, unless one left for the same thing a short while ago.
      *
-     * @param array<string, int|null> $room
+     * @param string                  $subject What it is about : a value of {@see MediaRoomSubject}.
+     * @param string                  $key     Its key.
+     * @param array<string, int|null> $room    The room and its thresholds : fields of {@see MediaRoomField}.
+     *
+     * @return void
      */
     private function refused( string $subject , string $key , array $room ) :void
     {
@@ -443,7 +549,11 @@ final class MediaRoomAlerter
     /**
      * Sends an email, and writes it in the journal once it left.
      *
-     * @param array<string, int|null> $room
+     * @param string                  $subject  What it is about : a value of {@see MediaRoomSubject}.
+     * @param string                  $key      Its key.
+     * @param string                  $case     The case : a value of {@see MediaRoomCase}.
+     * @param array<string, int|null> $room     The room and its thresholds : fields of {@see MediaRoomField}.
+     * @param object|null             $previous The measure before.
      *
      * @return bool Whether it left — true too when the configuration sends nothing.
      */
@@ -498,6 +608,12 @@ final class MediaRoomAlerter
 
     /**
      * The first sentence of the body.
+     *
+     * @param string $subject What it is about : a value of {@see MediaRoomSubject}.
+     * @param string $key     Its key.
+     * @param string $case    The case : a value of {@see MediaRoomCase}.
+     *
+     * @return string
      */
     private function sentence( string $subject , string $key , string $case ) :string
     {
@@ -515,6 +631,11 @@ final class MediaRoomAlerter
 
     /**
      * The share of a room, between parentheses ; empty when it cannot be told.
+     *
+     * @param int|null $used  The bytes taken.
+     * @param int|null $limit The bytes of the room.
+     *
+     * @return string
      */
     private static function share( ?int $used , ?int $limit ) :string
     {
@@ -524,6 +645,10 @@ final class MediaRoomAlerter
 
     /**
      * A size, readable ; a dash when it is not known.
+     *
+     * @param int|null $bytes The bytes.
+     *
+     * @return string
      */
     private static function size( ?int $bytes ) :string
     {
@@ -534,7 +659,12 @@ final class MediaRoomAlerter
     /**
      * The subject of the email, after its head.
      *
-     * @param array<string, int|null> $room
+     * @param string                  $subject What it is about : a value of {@see MediaRoomSubject}.
+     * @param string                  $key     Its key.
+     * @param string                  $case    The case : a value of {@see MediaRoomCase}.
+     * @param array<string, int|null> $room    The room and its thresholds : fields of {@see MediaRoomField}.
+     *
+     * @return string
      */
     private function subject( string $subject , string $key , string $case , array $room ) :string
     {
@@ -575,7 +705,11 @@ final class MediaRoomAlerter
     /**
      * How the room moved since the measure before.
      *
-     * @param array<string, int|null> $room
+     * @param string                  $subject  What it is about : a value of {@see MediaRoomSubject}.
+     * @param array<string, int|null> $room     The room and its thresholds : fields of {@see MediaRoomField}.
+     * @param object|null             $previous The measure before.
+     *
+     * @return string
      */
     private function trend( string $subject , array $room , ?object $previous ) :string
     {
@@ -603,6 +737,11 @@ final class MediaRoomAlerter
 
     /**
      * What an email is about, in words.
+     *
+     * @param string $subject What it is about : a value of {@see MediaRoomSubject}.
+     * @param string $key     Its key.
+     *
+     * @return string
      */
     private static function what( string $subject , string $key ) :string
     {

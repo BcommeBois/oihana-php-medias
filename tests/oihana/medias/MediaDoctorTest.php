@@ -25,6 +25,8 @@ use oihana\medias\enums\MediaConfig ;
 use oihana\medias\enums\MediaNature ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaPropertyField ;
+use oihana\medias\enums\MediaRoomField ;
+use oihana\medias\enums\MediaRoomSubject ;
 use oihana\medias\MediaAttacher ;
 use oihana\medias\MediaCompanion ;
 use oihana\medias\MediaConversion ;
@@ -508,6 +510,89 @@ final class MediaDoctorTest extends TestCase
         $silent = $this->doctor( alertFreeBytes : 6_000 ) ;
 
         $this->assertNull( $silent->tellRoom( $silent->diagnose() ) , 'without an alerter, nobody is told' ) ;
+    }
+
+    public function testEachCatalogueIsMeasuredWithTheMediaThatEnteredItSinceTheMeasureBefore() :void
+    {
+        $now     = self::NOW ; // 2027-01-15T08:00:00Z
+        $clock   = function() use ( &$now ) :int { return $now ; } ;
+        $journal = new MediaHistoryModel() ;
+        $doctor  = new MediaDoctor
+        (
+            new Catalogues([ new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 50 ) , new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 50 , active : false ) ]) ,
+            new Storages( [ 'disk' => $this->storage ] ) ,
+            $this->model ,
+            clock   : $clock ,
+            alerter : new MediaRoomAlerter( new MediaHistory( $journal , clock : $clock ) , clock : $clock )
+        ) ;
+
+        $enter = function( string $key , string $catalogue , string $created , ?string $trashed = null ) :void
+        {
+            $this->record( $key , $catalogue , $this->store( 'the content ' . $key ) , 10 , $trashed ) ;
+            $this->model->records[ array_key_last( $this->model->records ) ][ Schema::CREATED ] = $created ;
+        } ;
+
+        $added = function() use ( $doctor , $journal ) :array
+        {
+            $journal->calls = [] ;
+            $start          = count( $journal->lines ) ;
+
+            $doctor->tellRoom( $doctor->diagnose() ) ;
+
+            $found = [] ;
+
+            foreach ( array_slice( $journal->lines , $start ) as $line )
+            {
+                if ( $line[ Schema::OBJECT ][ Schema::AT_TYPE ] === MediaRoomSubject::CATALOGUE )
+                {
+                    $found[ $line[ Schema::OBJECT ][ Schema::ID ] ] = $line[ Schema::RESULT ][ MediaRoomField::ADDED_COUNT ] ?? null ;
+                }
+            }
+
+            return $found ;
+        } ;
+
+        $enter( '1' , 'posters' , '2027-01-14T10:00:00.000Z' ) ;
+
+        $this->assertSame( [ 'notes' => null , 'posters' => null ] , $added() , 'the first measure ; an archived catalogue is measured too' ) ;
+
+        $enter( '2' , 'posters' , '2027-01-15T08:00:00.500Z' ) ; // in the second of the measure, after it
+        $enter( '3' , 'posters' , '2027-01-15T12:00:00.000Z' , '2027-01-15T13:00:00Z' ) ;
+        $enter( '4' , 'notes'   , '2026-11-02T09:00:00.000Z' ) ; // moved from another catalogue
+        $enter( '5' , 'posters' , '2027-01-16T08:00:00.200Z' ) ; // in the second of the next one
+
+        $now += 86400 ;
+
+        $this->assertSame( [ 'notes' => 0 , 'posters' => 2 ] , $added() , 'the trash is counted, a move is not' ) ;
+        $this->assertSame( [ 'notes' => 0 , 'posters' => 0 ] , $added() , 'measured again at once' ) ;
+
+        $now += 3 * 86400 ;
+
+        $this->assertSame( [ 'notes' => 0 , 'posters' => 1 ] , $added() , 'three days in one measure' ) ;
+
+        $this->assertSame
+        (
+            [
+                Arango::CONDITIONS => [ 'doc.catalogue == @mediaDoctorCatalogue' , 'doc.created >= @mediaDoctorFrom' , 'doc.created < @mediaDoctorTo' ] ,
+                Arango::BINDS      => [ 'mediaDoctorCatalogue' => 'posters' , 'mediaDoctorFrom' => '2027-01-16T08:00:00.000Z' , 'mediaDoctorTo' => '2027-01-19T08:00:00.000Z' ] ,
+            ] ,
+            $this->model->entered[ array_key_last( $this->model->entered ) ] ,
+            'dates written as those of the records : with their milliseconds'
+        ) ;
+    }
+
+    public function testTheTimeOfTheCountIsReadAfterTheFilesAndBeforeTheCount() :void
+    {
+        $doctor = new MediaDoctor
+        (
+            new Catalogues( [] ) ,
+            new Storages( [ 'disk' => $this->storage ] ) ,
+            $this->model ,
+            clock : fn() :int => self::NOW + 100 * count( $this->model->streams ) + $this->model->lists
+        ) ;
+
+        $this->assertSame( self::NOW + 100 , $doctor->diagnose()->countedAt ) ;
+        $this->assertGreaterThan( 0 , $this->model->lists ) ;
     }
 
     public function testEachStorageAlertsUnderItsOwnRoom() :void

@@ -9,6 +9,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Added
 
+- 2026-12-29 — Every catalogue is measured by the daily diagnosis, and no longer those with a limit only. Nothing told since when
+  a catalogue grows : the diagnosis counted them all, then kept the measure of those that have a `maxTotalBytes`.
+  - The measure of a catalogue tells more, under the names of its resource : `mediaCount`, `trashCount` and `trashBytes`, beside
+    `usedBytes`. An archived catalogue is measured too, its files still take room.
+  - `addedCount` tells the media that entered since the measure before, whatever the days between the two. It is missing from the
+    first measure, and when it cannot be counted. A media moved from another catalogue is not counted.
+  - A measure carries the time of its count (`MediaDiagnosis::$countedAt`), and no longer that of its writing.
+  - A catalogue without a limit sends no email, as before.
 - 2026-12-28 — The antivirus may examine the files sent by someone who has an account, and no longer those of the share links only.
   A colleague who puts in the library a table received by mail does not know what it carries.
   - `MediaFileExaminer` is given to `MediaRecorder`, `MediaSubtitler` and `MediaMover` (`examiner`). Without it, nothing changes.

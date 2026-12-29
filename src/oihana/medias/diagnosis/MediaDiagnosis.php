@@ -61,6 +61,8 @@ final readonly class MediaDiagnosis
      *                                                 What each property of media holds ({@see MediaPropertyDoctor::measures()}) ;
      *                                                 null when it was not counted. The media a property no longer takes are
      *                                                 counted, never a disagreement : a rule changed, on purpose.
+     * @param int|null                     $countedAt  The Unix time the media of the catalogues were counted at ; null when
+     *                                                 it is not known.
      */
     public function __construct
     (
@@ -80,7 +82,8 @@ final readonly class MediaDiagnosis
         public ?array $deposits   = null ,
         public array  $unsafe     = [] ,
         public ?array $properties = null ,
-        public ?array $measures   = null
+        public ?array $measures   = null ,
+        public ?int   $countedAt  = null
     )
     {
     }

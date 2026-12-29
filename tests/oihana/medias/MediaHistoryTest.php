@@ -51,6 +51,16 @@ final class MediaHistoryTest extends TestCase
         ) ;
     }
 
+    public function testAMeasureCarriesTheTimeItWasTakenAt() :void
+    {
+        $this->history( keepDays : 2 )->writeMeasure( MediaRoomSubject::CATALOGUE , 'library' , [ MediaRoomField::USED_BYTES => 90 ] , self::NOW - 3600 ) ;
+
+        $line = $this->model->lines[ 0 ] ;
+
+        $this->assertSame( '2026-12-18T07:00:00Z' , $line[ Schema::START_TIME ] ) ;
+        $this->assertSame( '2026-12-20T07:00:00Z' , $line[ MediaHistory::PURGE_AT ] , 'kept from that time' ) ;
+    }
+
     public function testAnAlertKeepsItsCase() :void
     {
         $this->history()->writeAlert( MediaRoomSubject::CATALOGUE , 'library' , MediaRoomCase::REFUSED , [ MediaRoomField::USED_BYTES => 90 ] ) ;

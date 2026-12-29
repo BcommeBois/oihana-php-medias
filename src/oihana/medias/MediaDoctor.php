@@ -26,11 +26,15 @@ use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\ListModel ;
 use oihana\models\interfaces\StreamModel ;
 
+use org\iso\Iso8601Format ;
 use org\schema\constants\Schema ;
 
+use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\functions\length ;
 use function oihana\arango\db\functions\numerics\sum ;
 use function oihana\arango\db\operators\equal ;
+use function oihana\arango\db\operators\greaterThanOrEqual ;
+use function oihana\arango\db\operators\lessThan ;
 use function oihana\arango\db\operators\notEqual ;
 use function oihana\core\objects\toAssociativeArray ;
 use function oihana\core\strings\key ;
@@ -154,6 +158,16 @@ final class MediaDoctor
     public const float ALERT_RATIO = 0.9 ;
 
     /**
+     * The bind variable of the catalogue, when the media that entered it are counted.
+     */
+    public const string BIND_CATALOGUE = 'mediaDoctorCatalogue' ;
+
+    /**
+     * The bind variable of the date the media entered from, included.
+     */
+    public const string BIND_FROM = 'mediaDoctorFrom' ;
+
+    /**
      * The bind variable of the hash of a file, when its holders are counted.
      */
     public const string BIND_SHA256 = 'mediaDoctorSha256' ;
@@ -162,6 +176,11 @@ final class MediaDoctor
      * The bind variable of the storage of a file, when its holders are counted.
      */
     public const string BIND_STORAGE = 'mediaDoctorStorage' ;
+
+    /**
+     * The bind variable of the date the media entered before, excluded.
+     */
+    public const string BIND_TO = 'mediaDoctorTo' ;
 
     /**
      * The variable of the sum of the sizes, in the room of the catalogues.
@@ -421,6 +440,8 @@ final class MediaDoctor
 
         [ $storages , $orphans ] = $this->inventory( $held ) ;
 
+        $countedAt = $this->now() ; // before the count : a media that enters meanwhile is counted by the next measure
+
         return new MediaDiagnosis
         (
             storages   : $storages ,
@@ -439,7 +460,8 @@ final class MediaDoctor
             deposits   : $this->deposits?->alerts() ,
             unsafe     : $unsafe ,
             properties : $this->propertyDoctor?->alerts() ,
-            measures   : $this->propertyDoctor?->measures()
+            measures   : $this->propertyDoctor?->measures() ,
+            countedAt  : $countedAt
         ) ;
     }
 
@@ -459,8 +481,7 @@ final class MediaDoctor
      */
     public function prune( MediaDiagnosis $diagnosis , bool $apply = false ) :array
     {
-        $now    = $this->clock !== null ? ( $this->clock )() : time() ;
-        $cutoff = $now - $this->pruneAfterDays * self::DAY_SECONDS ;
+        $cutoff = $this->now() - $this->pruneAfterDays * self::DAY_SECONDS ;
         $pruned = [] ;
 
         foreach ( $diagnosis->orphans as $orphan )
@@ -546,7 +567,8 @@ final class MediaDoctor
 
     /**
      * Tells the room a diagnosis found by the email of the media library ({@see MediaRoomAlerter::diagnosed()}) : an
-     * alert for what runs short, a return to normal for what had alerted ; each measure is written in its journal.
+     * alert for what runs short, a return to normal for what had alerted ; each measure is written in its journal, that of
+     * a catalogue with the media that entered it since the one before.
      *
      * @param MediaDiagnosis $diagnosis The diagnosis.
      *
@@ -554,7 +576,7 @@ final class MediaDoctor
      */
     public function tellRoom( MediaDiagnosis $diagnosis ) :?bool
     {
-        return $this->alerter?->diagnosed( $diagnosis , $this->storages ) ;
+        return $this->alerter?->diagnosed( $diagnosis , $this->storages , $this->entered( ... ) ) ;
     }
 
     /**
@@ -594,7 +616,38 @@ final class MediaDoctor
     }
 
     /**
+     * Counts the media that entered a catalogue between two moments, in the trash or not.
+     *
+     * @param string $catalogue The key of the catalogue.
+     * @param int    $from      The Unix time of the first moment, included.
+     * @param int    $to        The Unix time of the last one, excluded.
+     *
+     * @return int
+     *
+     * @throws BindException
+     */
+    private function entered( string $catalogue , int $from , int $to ) :int
+    {
+        $binds   = [] ;
+        $created = key( Schema::CREATED , AQL::DOC ) ;
+
+        $conditions =
+        [
+            equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $catalogue , $binds , self::BIND_CATALOGUE ) ) ,
+            greaterThanOrEqual( $created , aqlBind( gmdate( Iso8601Format::DATE_TIME_MILLI_ZULU , $from ) , $binds , self::BIND_FROM ) ) ,
+            lessThan          ( $created , aqlBind( gmdate( Iso8601Format::DATE_TIME_MILLI_ZULU , $to   ) , $binds , self::BIND_TO   ) ) ,
+        ] ;
+
+        return $this->model->count( [ Arango::CONDITIONS => $conditions , Arango::BINDS => $binds ] ) ;
+    }
+
+    /**
      * Reads the content of a file again, and tells whether it still gives its hash.
+     *
+     * @param Storage $storage The storage of the file.
+     * @param string  $sha256  Its hash.
+     *
+     * @return bool
      *
      * @throws StorageException When the file cannot be opened.
      */
@@ -617,6 +670,11 @@ final class MediaDoctor
 
     /**
      * Counts the records, in the trash or not, that hold a file of a storage — their own, or one kept with it.
+     *
+     * @param string $storageKey The key of the storage.
+     * @param string $sha256     The hash of the file.
+     *
+     * @return int
      *
      * @throws BindException
      */
@@ -672,6 +730,16 @@ final class MediaDoctor
         }
 
         return [ $storages , $orphans ] ;
+    }
+
+    /**
+     * The current Unix time.
+     *
+     * @return int
+     */
+    private function now() :int
+    {
+        return $this->clock !== null ? ( $this->clock )() : time() ;
     }
 
     /**

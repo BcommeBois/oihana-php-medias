@@ -71,7 +71,7 @@ Les valeurs viennent des options `MediasStoragesCommand::DEFAULT_STORAGE`, `Medi
 bin/console.php command:medias:doctor
 ```
 
-Il lit tout, ne change rien, et signale : une fiche sans son fichier, un fichier abîmé ou que rien ne réclame, un lien vers un média disparu, un stockage bientôt plein, une propriété obligatoire restée vide.
+Il lit tout, ne change ni une fiche ni un fichier, et signale : une fiche sans son fichier, un fichier abîmé ou que rien ne réclame, un lien vers un média disparu, un stockage bientôt plein, une propriété obligatoire restée vide.
 
 | Option | Effet |
 |---|---|
@@ -80,6 +80,17 @@ Il lit tout, ne change rien, et signale : une fiche sans son fichier, un fichier
 | `--only`, `--except` | Limiter `--prune` à `files`, `copies` ou `links` |
 
 Un fichier que rien ne réclame n'est retiré que s'il a plus de sept jours, par défaut (`pruneAfterDays`).
+
+Avec un `MediaRoomAlerter`, chaque passage ajoute aussi une mesure par catalogue, et par stockage dont la place est connue, dans la collection de `MediaHistory`. C'est ce qui permet de dire depuis quand un catalogue grossit.
+
+| Champ | Ce qu'il dit d'un catalogue |
+|---|---|
+| `usedBytes` | Le poids de ses fichiers, corbeille comprise |
+| `mediaCount` | Le nombre de ses médias, sans la corbeille |
+| `trashCount`, `trashBytes` | Le nombre et le poids de ses médias à la corbeille |
+| `addedCount` | Les médias entrés depuis la mesure précédente. Il manque à la première mesure, et quand le comptage a échoué |
+
+Un média déplacé d'un autre catalogue n'est pas compté dans `addedCount`. On ne peut donc pas déduire de ces nombres combien de médias ont été supprimés.
 
 ## Les tâches à planifier
 

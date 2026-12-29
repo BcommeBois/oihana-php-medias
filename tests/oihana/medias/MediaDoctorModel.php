@@ -22,6 +22,18 @@ final class MediaDoctorModel implements CountModel , ListModel , StreamModel
     use HoldsFiles ;
 
     /**
+     * The options of every count of the media that entered a catalogue.
+     *
+     * @var list<array<mixed>>
+     */
+    public array $entered = [] ;
+
+    /**
+     * How many lists were asked.
+     */
+    public int $lists = 0 ;
+
+    /**
      * The records.
      *
      * @var list<array<string, mixed>>
@@ -36,13 +48,29 @@ final class MediaDoctorModel implements CountModel , ListModel , StreamModel
     public array $streams = [] ;
 
     /**
-     * Counts the records of a storage that hold a hash.
+     * Counts the records of a storage that hold a hash, or the records that entered a catalogue between two dates.
      *
      * @param array<mixed> $init
      */
     public function count( array $init = [] ) :int
     {
         $binds = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+
+        if ( isset( $binds[ MediaDoctor::BIND_CATALOGUE ] ) )
+        {
+            $this->entered[] = $init ;
+
+            return count
+            (
+                array_filter
+                (
+                    $this->records ,
+                    static fn( array $record ) :bool => ( $record[ MediaProp::CATALOGUE ] ?? null ) === $binds[ MediaDoctor::BIND_CATALOGUE ]
+                                                     && ( $record[ Schema::CREATED ] ?? '' ) >= $binds[ MediaDoctor::BIND_FROM ]
+                                                     && ( $record[ Schema::CREATED ] ?? '' ) <  $binds[ MediaDoctor::BIND_TO   ]
+                )
+            ) ;
+        }
 
         return count
         (
@@ -63,6 +91,8 @@ final class MediaDoctorModel implements CountModel , ListModel , StreamModel
      */
     public function list( array $init = [] ) :array
     {
+        $this->lists++ ;
+
         if ( in_array( 'doc.purgeDate == null' , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) )
         {
             return array_values( array_map

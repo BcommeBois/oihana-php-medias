@@ -185,16 +185,23 @@ final class MediaHistory
      * @param string               $subject What is measured : a value of {@see MediaRoomSubject}.
      * @param string               $key     Its key.
      * @param array<string, mixed> $room    What is measured : fields of {@see MediaRoomField}.
+     * @param int|null             $time    The Unix time it was measured at ; now when null.
      *
      * @return void
      */
-    public function writeMeasure( string $subject , string $key , array $room ) :void
+    public function writeMeasure( string $subject , string $key , array $room , ?int $time = null ) :void
     {
-        $this->write( MediaHistoryType::ROOM , $subject , $key , $room ) ;
+        $this->write( MediaHistoryType::ROOM , $subject , $key , $room , $time ) ;
     }
 
     /**
      * Returns the last line of a kind about a storage, its copies or a catalogue.
+     *
+     * @param string $kind    The kind : a value of {@see MediaHistoryType}.
+     * @param string $subject What it is about : a value of {@see MediaRoomSubject}.
+     * @param string $key     Its key.
+     *
+     * @return object|null Null when there is none.
      *
      * @throws BindException
      */
@@ -225,6 +232,8 @@ final class MediaHistory
 
     /**
      * The current Unix time.
+     *
+     * @return int
      */
     private function now() :int
     {
@@ -234,11 +243,17 @@ final class MediaHistory
     /**
      * Adds a line.
      *
-     * @param array<string, mixed> $result
+     * @param string               $kind    Its kind : a value of {@see MediaHistoryType}.
+     * @param string               $subject What it is about : a value of {@see MediaRoomSubject}.
+     * @param string               $key     The key of what it is about.
+     * @param array<string, mixed> $result  What it tells : fields of {@see MediaRoomField}.
+     * @param int|null             $time    Its Unix time ; now when null.
+     *
+     * @return void
      */
-    private function write( string $kind , string $subject , string $key , array $result ) :void
+    private function write( string $kind , string $subject , string $key , array $result , ?int $time = null ) :void
     {
-        $now = $this->now() ;
+        $now = $time ?? $this->now() ;
 
         $this->model->insert
         ([

@@ -71,7 +71,7 @@ The values come from the options `MediasStoragesCommand::DEFAULT_STORAGE`, `Medi
 bin/console.php command:medias:doctor
 ```
 
-It reads everything, changes nothing, and reports : a record without its file, a file damaged or that nothing claims, a link to a media that is gone, a storage nearly full, a required property left empty.
+It reads everything, changes neither a record nor a file, and reports : a record without its file, a file damaged or that nothing claims, a link to a media that is gone, a storage nearly full, a required property left empty.
 
 | Option | Effect |
 |---|---|
@@ -80,6 +80,17 @@ It reads everything, changes nothing, and reports : a record without its file, a
 | `--only`, `--except` | Limit `--prune` to `files`, `copies` or `links` |
 
 A file nothing claims is only removed when it is more than seven days old, by default (`pruneAfterDays`).
+
+With a `MediaRoomAlerter`, each run also adds a measure by catalogue, and by storage whose room is known, to the collection of `MediaHistory`. This is what tells since when a catalogue grows.
+
+| Field | What it tells of a catalogue |
+|---|---|
+| `usedBytes` | The weight of its files, the trash included |
+| `mediaCount` | How many media it holds, out of the trash |
+| `trashCount`, `trashBytes` | How many media are in its trash, and their weight |
+| `addedCount` | The media that entered since the measure before. It is missing from the first measure, and when the count failed |
+
+A media moved from another catalogue is not counted in `addedCount`. These numbers therefore do not tell how many media were removed.
 
 ## The tasks to schedule
 
