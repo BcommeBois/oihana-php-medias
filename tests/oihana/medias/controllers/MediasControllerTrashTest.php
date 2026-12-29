@@ -341,9 +341,9 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
     {
         $result =
         [
-            (object) [ MediaProp::CATALOGUE => 'posters'  , MediaProp::TRASHED => '2027-01-12T09:30:00Z' ] ,
-            (object) [ MediaProp::CATALOGUE => 'archives' , MediaProp::TRASHED => '2027-01-12T09:30:00Z' ] ,
-            new ImageObject( [ MediaProp::CATALOGUE => 'posters' , MediaProp::TRASHED => '2027-01-12T09:30:00Z' ] ) ,
+            (object) [ Schema::_KEY => '1' , MediaProp::CATALOGUE => 'posters'  , MediaProp::TRASHED => '2027-01-12T09:30:00Z' ] ,
+            (object) [ Schema::_KEY => '2' , MediaProp::CATALOGUE => 'archives' , MediaProp::TRASHED => '2027-01-12T09:30:00Z' ] ,
+            new ImageObject( [ Schema::_KEY => '3' , MediaProp::CATALOGUE => 'posters' , MediaProp::TRASHED => '2027-01-12T09:30:00Z' ] ) ,
         ] ;
 
         $init = [ Arango::CONDITIONS => [ 'doc.trashed != null' ] ] ;
@@ -357,12 +357,22 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
 
     public function testTheDayWrittenIsTheDayOfThePurgeWhateverTheCatalogueKeepsToday() :void
     {
-        $result = [ (object) [ MediaProp::CATALOGUE => 'posters' , MediaProp::TRASHED => '2027-01-12T09:30:00Z' , MediaProp::PURGE_DATE => '2027-01-19T09:30:00Z' ] ] ;
+        $result = [ (object) [ Schema::_KEY => '1' , MediaProp::CATALOGUE => 'posters' , MediaProp::TRASHED => '2027-01-12T09:30:00Z' , MediaProp::PURGE_DATE => '2027-01-19T09:30:00Z' ] ] ;
         $init   = [ Arango::CONDITIONS => [ 'doc.trashed != null' ] ] ;
 
         new ReflectionMethod( MediasController::class , 'afterModelCall' )->invokeArgs( $this->controller() , [ null , &$init , &$result ] ) ;
 
         $this->assertSame( '2027-01-19T09:30:00Z' , $result[ 0 ]->{ MediaProp::PURGE_DATE } , 'not the 30 days posters keeps today' ) ;
+    }
+
+    public function testALineThatGroupsTheMediaOfTheTrashHasNoDayOfPurge() :void
+    {
+        $result = [ (object) [ Schema::ADDITIONAL_TYPE => 'https://schema.oihana.xyz/ImageObject' , 'bytes' => 1200 , 'count' => 2 ] ] ;
+        $init   = [ Arango::CONDITIONS => [ 'doc.trashed != null' ] ] ;
+
+        new ReflectionMethod( MediasController::class , 'afterModelCall' )->invokeArgs( $this->controller() , [ null , &$init , &$result ] ) ;
+
+        $this->assertSame( [ Schema::ADDITIONAL_TYPE => 'https://schema.oihana.xyz/ImageObject' , 'bytes' => 1200 , 'count' => 2 ] , get_object_vars( $result[ 0 ] ) , 'the line as it was' ) ;
     }
 
     public function testAListOutOfTheTrashGetsNoDayOfPurge() :void

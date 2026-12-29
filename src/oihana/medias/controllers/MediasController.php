@@ -821,7 +821,7 @@ class MediasController extends DocumentsController
     /**
      * Gives each media of a list of the trash the day it will be purged, `purgeDate` : the day written when it went to
      * the trash, or for a media thrown away before it was written, the day it went there plus the days its catalogue
-     * keeps it ({@see mediaPurgeDateOf()}).
+     * keeps it ({@see mediaPurgeDateOf()}). A line that groups several media (`?group=`) is not one of them, and has no day.
      *
      * @param Request|null $request The current request.
      * @param array<mixed> $init The init array given to the model (by reference).
@@ -854,7 +854,7 @@ class MediasController extends DocumentsController
 
         foreach ( $result as $media )
         {
-            if ( !is_object( $media ) )
+            if ( !is_object( $media ) || !isset( $media->{ Schema::_KEY } ) )
             {
                 continue ;
             }

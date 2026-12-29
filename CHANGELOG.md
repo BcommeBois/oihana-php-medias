@@ -93,6 +93,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-29 — A line that groups the media of the trash (`?group=`) no longer has an empty `purgeDate` : the day of a purge is that
+  of one media.
 - 2026-12-29 — The download of a whole folder by a share link names its catalogue in the journal. Its line was the only one that
   told none : the folder was read without its catalogue. The visitor is served nothing more. The lines written before stay so.
 - 2026-12-28 — A media of an archive is written whole (`MediaImporter`). Its record was written first, its subtitles and its
