@@ -46,6 +46,8 @@ use function oihana\arango\db\binds\aqlBindRef ;
  * ({@see \oihana\medias\controllers\traits\MediaRelationTrait}). What reads the model without it needs the default of
  * {@see mediaRelationBinds()} : else the base refuses the query.
  *
+ * 🚨 The media it keeps are those {@see mediaHeldExpression()} counts, to filter the records : they change together.
+ *
  * @param string                    $edges    The model of the links — an instance, or its service in the container.
  * @param string                    $property The name of the property : `photos`.
  * @param string                    $path     The path of the media library, to build the address of a media.

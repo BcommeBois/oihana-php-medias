@@ -9,6 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Added
 
+- 2026-12-30 — The records that show a media, or show none, may be found : a filter by property, `true` or `false`, and its count.
+  To add the logos that are missing, one had to go through the list of the shops page by page.
+  - `mediaHeldCondition()` writes the condition of the filter, `mediaHeldExpression()` the value a facet counts. An application
+    declares them in the model of its records, with the collection of its links and the name of the property.
+  - A media of the trash or of a closed folder does not count : the record does not show it.
+  - The filter does not look at the catalogues the caller reads : it is for a property whose catalogue is read by everyone who reads
+    the records.
 - 2026-12-29 — The measures of a catalogue and of a storage may be read, by day, by week or by month. They were kept every day, and
   nothing gave them : an interface could tell what a catalogue weighs, never since when.
   - `MediaCataloguesController::history()` and `MediaStoragesController::history()` answer `GET …/{id}/history`, with `by`, `since`

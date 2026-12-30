@@ -105,6 +105,31 @@ new MediaDocumentsController( $container ,
 $attacher->attach( $shops , '12' , 'photos' , '1048576' , author : 'lea' ) ;
 ```
 
+### Finding the records without a logo
+
+Marie wants to add the logos that are missing. She filters the list of the shops :
+
+```text
+GET /shops?filter={"key":"logo","val":false}     the shops without a logo
+GET /shops?filter={"key":"logo","val":true}      the others
+```
+
+A shop has a logo when its record shows one. A logo of the trash, or of a closed folder, does not count.
+
+The application declares the filter in the model of the shops, with the collection of the links between the shops and the media :
+
+```php
+AQL::FILTERS =>
+[
+    'logo' => fn( array $init , array &$binds , string $docRef ) :string
+        => mediaHeldCondition( 'shop_has_media' , 'logo' , $init , $docRef ) ,
+]
+```
+
+`mediaHeldExpression()` gives the value only, `true` or `false`, for a facet that counts both.
+
+> 🚨 The filter does not look at the rights on the catalogues. When some people see the shops without the right to read the catalogue of the logos, the filter still tells them which shops have a logo. Declare it only when everyone who reads the records reads that catalogue too.
+
 ## When a media leaves
 
 The logo is replaced, or the shop is removed. What becomes of the former file ? `onRemove` says it :

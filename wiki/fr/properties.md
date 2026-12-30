@@ -105,6 +105,31 @@ new MediaDocumentsController( $container ,
 $attacher->attach( $shops , '12' , 'photos' , '1048576' , author : 'lea' ) ;
 ```
 
+### Trouver les fiches sans logo
+
+Marie veut ajouter les logos qui manquent. Elle filtre la liste des magasins :
+
+```text
+GET /shops?filter={"key":"logo","val":false}     les magasins sans logo
+GET /shops?filter={"key":"logo","val":true}      les autres
+```
+
+Un magasin est « avec logo » quand sa fiche montre un logo. Un logo mis à la corbeille ou rangé dans un dossier fermé ne compte donc pas.
+
+L'application déclare le filtre dans le modèle des magasins, avec la collection des liens entre les magasins et les médias :
+
+```php
+AQL::FILTERS =>
+[
+    'logo' => fn( array $init , array &$binds , string $docRef ) :string
+        => mediaHeldCondition( 'shop_has_media' , 'logo' , $init , $docRef ) ,
+]
+```
+
+`mediaHeldExpression()` donne seulement la valeur, `true` ou `false`, pour une facette qui compte les deux.
+
+> 🚨 Le filtre ne regarde pas les droits sur les catalogues. Si certaines personnes voient les magasins sans avoir le droit de lire le catalogue des logos, le filtre leur dit quand même quels magasins ont un logo. Déclarez-le seulement quand tous les lecteurs des fiches lisent aussi ce catalogue.
+
 ## Quand un média s'en va
 
 Le logo est remplacé, ou le magasin est supprimé. Que devient l'ancien fichier ? `onRemove` le dit :

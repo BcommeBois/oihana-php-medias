@@ -4,14 +4,7 @@ namespace oihana\medias\helpers ;
 
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\exceptions\RequestValidationException ;
-use oihana\arango\models\enums\filters\FilterComparator ;
-use oihana\arango\models\enums\filters\FilterParam ;
 use oihana\medias\enums\MediaProp ;
-
-use function oihana\arango\db\helpers\aqlValue ;
-use function oihana\arango\db\operators\equal ;
-use function oihana\arango\db\operators\notEqual ;
-use function oihana\core\strings\betweenParentheses ;
 
 /**
  * Writes the condition of the filter `used` : the media a record still there shows, or those none shows
@@ -49,16 +42,5 @@ use function oihana\core\strings\betweenParentheses ;
  */
 function mediaUsedCondition( string $links , array $init , string $docRef = AQL::DOC ) :string
 {
-    $operator = mediaFilterOperator( MediaProp::USED , $init ) ;
-    $value    = $init[ FilterParam::VAL ] ?? null ;
-
-    if ( !is_bool( $value ) || !in_array( $operator , [ FilterComparator::EQ , FilterComparator::NE ] , true ) )
-    {
-        throw new RequestValidationException( sprintf( 'The filter "%s" expects true or false, with the operator eq or ne.' , MediaProp::USED ) ) ;
-    }
-
-    $used     = mediaUsedExpression( $links , $docRef ) ;
-    $expected = aqlValue( $value ) ;
-
-    return betweenParentheses( $operator === FilterComparator::EQ ? equal( $used , $expected ) : notEqual( $used , $expected ) , trim : false ) ;
+    return mediaBooleanCondition( MediaProp::USED , mediaUsedExpression( $links , $docRef ) , $init ) ;
 }
