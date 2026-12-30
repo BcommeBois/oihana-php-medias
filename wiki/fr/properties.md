@@ -105,6 +105,24 @@ new MediaDocumentsController( $container ,
 $attacher->attach( $shops , '12' , 'photos' , '1048576' , author : 'lea' ) ;
 ```
 
+### Les images d'un texte
+
+Une page montre des images dans son texte. Les relier à la page les protège : la médiathèque sait qu'elles servent, et prévient avant de les jeter.
+
+Ces liens suivent le texte, personne ne les pose à la main. L'application relève les clés des images, les fait contrôler, écrit la page, puis pose les liens :
+
+```php
+$attacher->assertLinkable( $pages , 'about' , 'medias' , [ '1048576' , '1048577' ] , 'text' ) ;
+
+// … la page est écrite …
+
+$attacher->sync( $pages , 'about' , 'text' , [ 'medias' => [ '1048576' , '1048577' ] ] ) ;
+```
+
+- `assertLinkable()` n'écrit rien. Si une image est refusée, la page reste comme elle était, et le refus donne la clé de l'image (`media`).
+- Seules les images **ajoutées** sont contrôlées. Une page dont une image a disparu se corrige donc encore.
+- `text` est le nom de la source. Les routes `/pages/about/medias` ne peuvent ni déplacer ni retirer ces liens.
+
 ### Trouver les fiches sans logo
 
 Marie veut ajouter les logos qui manquent. Elle filtre la liste des magasins :

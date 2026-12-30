@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Added
 
+- 2026-12-30 — The media a text shows may be linked to its page : `MediaAttacher::assertLinkable()` checks a list of media before the
+  page is written, `sync()` sets the links after. Until then a list was checked only while it was written, too late to refuse the page.
+  - It writes nothing. The refusal names the media in its detail `media`.
+  - Only the media the list adds are checked : a page one of whose media went to the trash may still be corrected.
 - 2026-12-30 — The records that show a media, or show none, may be found : a filter by property, `true` or `false`, and its count.
   To add the logos that are missing, one had to go through the list of the shops page by page.
   - `mediaHeldCondition()` writes the condition of the filter, `mediaHeldExpression()` the value a facet counts. An application

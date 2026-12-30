@@ -46,7 +46,8 @@ use function oihana\medias\helpers\mediaFormat ;
  * - {@see medias()} reads the media of a property of one media on several resources ;
  * - {@see uses()} reads the links of several media to the resources still there, {@see assertReleasable()} refuses to take
  *   away media a resource uses ;
- * - {@see sync()} sets the links of a source — a connector —, {@see detachMedia()} removes those of a media purged ;
+ * - {@see sync()} sets the links of a source — a connector, the text of a page —, {@see assertLinkable()} tells first whether a
+ *   media of its list would be refused ; {@see detachMedia()} removes the links of a media purged ;
  * - {@see broken()} reads the links whose resource or media is gone, {@see detachBroken()} removes them ;
  * - {@see held()} reads every link of a property, {@see discard()} removes them at once, {@see counts()} counts those of each
  *   property, even one that is no longer there.
@@ -198,6 +199,77 @@ final readonly class MediaAttacher
         MediaLinkField::POSITION => Filter::NUMBER  ,
         MediaLinkField::PROPERTY => Filter::DEFAULT ,
     ] ;
+
+    /**
+     * Refuses the media a source would add to a property with {@see sync()}, writing nothing : a resource written with a list of
+     * media asks it first, so that a media refused leaves the whole resource as it was.
+     *
+     * Only the media the property does not hold yet are checked, and the room they take. Those it already holds are left alone, even
+     * if the rules would no longer take them, and taking media out is never refused here. The refusal names the media in the detail
+     * {@see MediaLinkField::MEDIA}, but for a property that is full.
+     *
+     * ```php
+     * $attacher->assertLinkable( $pages , 'about' , 'medias' , [ '1048576' , '1048577' ] , 'text' ) ; // before the page is written
+     * $attacher->sync( $pages , 'about' , 'text' , [ 'medias' => [ '1048576' , '1048577' ] ] ) ;      // after
+     * ```
+     *
+     * @param MediaResource     $resource   The type of the resource.
+     * @param string|null       $id         The key of the resource ; null when it is about to be created : it holds no media yet.
+     * @param string            $property   The name of the property.
+     * @param list<string>      $medias     The keys of all the media the source would hold there ; one named twice counts once.
+     * @param string            $origin     The name of the source.
+     * @param list<string>|null $catalogues The catalogues the caller reads ; null for all. A new media of another one is refused
+     *                                      as one that does not exist.
+     *
+     * @return void
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of the resource cannot be read.
+     * @throws MediaRejectedException   When a media would be refused, or the property would hold too many.
+     */
+    public function assertLinkable( MediaResource $resource , ?string $id , string $property , array $medias , string $origin , ?array $catalogues = null ) :void
+    {
+        $current = $id === null ? [] : $this->ordered( $this->from( $resource , $id ) , $property ) ;
+        $held    = array_map( static fn( object $link ) :?string => self::keyIn( $link->{ Schema::_TO } ?? null ) , $current ) ;
+        $new     = array_values( array_diff( array_unique( $medias ) , array_filter( $held , is_string( ... ) ) ) ) ;
+
+        if ( $new === [] )
+        {
+            return ;
+        }
+
+        $rules = $this->property( $resource , $property ) ;
+
+        foreach ( $new as $media )
+        {
+            try
+            {
+                $this->assertAdmitted( $rules , $media , $catalogues ) ;
+            }
+            catch ( MediaRejectedException $refusal )
+            {
+                throw new MediaRejectedException
+                (
+                    $refusal->reason ,
+                    $refusal->catalogue ,
+                    $refusal->getMessage() ,
+                    $refusal ,
+                    [ ...$refusal->details , MediaLinkField::MEDIA => $media ]
+                ) ;
+            }
+        }
+
+        $staying = array_filter
+        (
+            $current ,
+            static fn( object $link ) :bool => ( $link->{ MediaLinkField::ORIGIN } ?? null ) !== $origin || in_array( self::keyIn( $link->{ Schema::_TO } ?? null ) , $medias , true )
+        ) ;
+
+        if ( count( $staying ) + count( $new ) > $rules->max )
+        {
+            throw self::reject( MediaRejection::PROPERTY_FULL , sprintf( 'The property "%s" holds %d media at most.' , $rules->key() , $rules->max ) ) ;
+        }
+    }
 
     /**
      * Refuses to say that a media of the media library was sent for a resource ({@see MediaLinkField::OWN}) : such a media may

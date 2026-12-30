@@ -10,6 +10,7 @@ use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\embeds\Vimeo ;
 use oihana\medias\embeds\YouTube ;
+use oihana\medias\enums\MediaLinkField ;
 use oihana\medias\enums\MediaNature ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaRejection ;
@@ -356,6 +357,97 @@ final class MediaAttacherTest extends TestCase
         $this->assertSame( 1 , $run[ 'detached' ] ) ;
         $this->assertSame( [ '0:medias/1' , '1:medias/4' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
         $this->assertSame( [ '0:medias/3' ] , $this->links->order( 'places/12' , 'logo' ) , 'a property not named is left as it is' ) ;
+    }
+
+    /**
+     * Refuses a list of media for a gallery, and returns the media the refusal names, null when it names none.
+     *
+     * @param list<string>      $medias     The keys of the media the source would hold there.
+     * @param string|null       $id         The key of the shop ; null when it is about to be created.
+     * @param string            $property   The name of the property.
+     * @param list<string>|null $catalogues The catalogues the caller reads.
+     */
+    private function listRefused( string $reason , array $medias , ?string $id = '12' , string $property = 'photos' , ?array $catalogues = null ) :mixed
+    {
+        $before = $this->links->edges ;
+
+        try
+        {
+            $this->attacher->assertLinkable( $this->shops , $id , $property , $medias , 'text' , $catalogues ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            $this->assertSame( $reason , $rejection->reason ) ;
+            $this->assertSame( $before , $this->links->edges , 'nothing is written' ) ;
+
+            return $rejection->details[ MediaLinkField::MEDIA ] ?? null ;
+        }
+
+        $this->fail( sprintf( 'The list should be refused : %s.' , $reason ) ) ;
+    }
+
+    public function testAListOfMediaIsCheckedWithoutWritingAnything() :void
+    {
+        $this->attacher->assertLinkable( $this->shops , '12' , 'photos' , [ '1' , '2' , '3' ] , 'text' ) ;
+        $this->attacher->assertLinkable( $this->shops , null , 'photos' , [ '1' , '2' , '3' ] , 'text' ) ;
+        $this->attacher->assertLinkable( $this->shops , '12' , 'photos' , [] , 'text' ) ;
+        $this->attacher->assertLinkable( $this->shops , '12' , 'nowhere' , [] , 'text' ) ;
+
+        $this->assertSame( [] , $this->links->edges ) ;
+    }
+
+    public function testTheRefusalOfAListNamesItsMedia() :void
+    {
+        $this->assertSame( '999' , $this->listRefused( MediaRejection::UNKNOWN_MEDIA , [ '1' , '999' ] ) ) ;
+        $this->assertSame( '9'   , $this->listRefused( MediaRejection::UNKNOWN_MEDIA , [ '1' , '9' ] ) , 'a media of the trash' ) ;
+        $this->assertSame( '5'   , $this->listRefused( MediaRejection::NOT_ADMITTED  , [ '1' , '5' , '6' ] ) , 'the first one refused' ) ;
+        $this->assertSame( '6'   , $this->listRefused( MediaRejection::NOT_ADMITTED  , [ '6' ] , null ) , 'a resource about to be created' ) ;
+        $this->assertSame( '8'   , $this->listRefused( MediaRejection::CLOSED        , [ '8' ] ) , 'a media of a closed folder' ) ;
+        $this->assertSame( '1'   , $this->listRefused( MediaRejection::UNKNOWN_MEDIA , [ '1' ] , catalogues : [ 'sheets' ] ) , 'a catalogue the caller does not read' ) ;
+
+        $this->assertNull( $this->listRefused( MediaRejection::UNKNOWN_PROPERTY  , [ '1' ] , property : 'nowhere' ) ) ;
+        $this->assertNull( $this->listRefused( MediaRejection::INACTIVE_PROPERTY , [ '6' ] , property : 'notice' ) ) ;
+    }
+
+    /**
+     * 🔑 A page whose image went to the trash is still corrected : only what the list adds is checked.
+     */
+    public function testTheMediaAPropertyAlreadyHoldsAreNotCheckedAgain() :void
+    {
+        $this->attacher->sync( $this->shops , '12' , 'text' , [ 'photos' => [ '1' , '2' ] ] ) ;
+
+        $this->properties->change( 'shops.photos' , [ 'minWidth' => 1200 ] ) ;
+
+        $this->attacher->assertLinkable( $this->shops , '12' , 'photos' , [ '2' , '1' ] , 'text' ) ;
+        $this->attacher->assertLinkable( $this->shops , '12' , 'photos' , [ '1' ]       , 'text' ) ;
+
+        $this->assertSame( '3' , $this->listRefused( MediaRejection::NOT_ADMITTED , [ '1' , '3' ] ) , 'a new one is checked' ) ;
+
+        $this->properties->change( 'shops.photos' , [ 'active' => false ] ) ;
+
+        $this->attacher->assertLinkable( $this->shops , '12' , 'photos' , [ '1' ] , 'text' ) ;
+
+        $this->assertNull( $this->listRefused( MediaRejection::INACTIVE_PROPERTY , [ '1' , '3' ] ) ) ;
+    }
+
+    /**
+     * The room counts what the property would hold after : the links of the source its list no longer names are gone, those set by
+     * another one stay.
+     */
+    public function testAListNeverOverfillsAProperty() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '4' ) ;
+        $this->attacher->sync( $this->shops , '12' , 'text' , [ 'photos' => [ '1' , '2' ] ] ) ;
+
+        $this->assertNull( $this->listRefused( MediaRejection::PROPERTY_FULL , [ '1' , '2' , '3' ] ) ) ;
+
+        $this->attacher->assertLinkable( $this->shops , '12' , 'photos' , [ '1' , '3' ]             , 'text' ) ;
+        $this->attacher->assertLinkable( $this->shops , '12' , 'photos' , [ '1' , '3' , '3' , '1' ] , 'text' ) ;
+        $this->attacher->assertLinkable( $this->shops , '12' , 'photos' , [ '4' , '1' , '3' ]       , 'text' ) ;
+
+        $this->attacher->sync( $this->shops , '12' , 'text' , [ 'photos' => [ '4' , '1' , '3' ] ] ) ;
+
+        $this->assertSame( [ '0:medias/1' , '1:medias/3' , '2:medias/4' ] , $this->links->order( 'places/12' , 'photos' ) , 'what was checked is written' ) ;
     }
 
     public function testASourceIsNeverAPerson() :void

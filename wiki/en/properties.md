@@ -105,6 +105,24 @@ new MediaDocumentsController( $container ,
 $attacher->attach( $shops , '12' , 'photos' , '1048576' , author : 'lea' ) ;
 ```
 
+### The images of a text
+
+A page shows images in its text. Linking them to the page protects them: the media library knows they are used, and warns before throwing them away.
+
+These links follow the text, and nobody sets them by hand. The application collects the keys of the images, has them checked, writes the page, then sets the links:
+
+```php
+$attacher->assertLinkable( $pages , 'about' , 'medias' , [ '1048576' , '1048577' ] , 'text' ) ;
+
+// … the page is written …
+
+$attacher->sync( $pages , 'about' , 'text' , [ 'medias' => [ '1048576' , '1048577' ] ] ) ;
+```
+
+- `assertLinkable()` writes nothing. When an image is refused, the page stays as it was, and the refusal gives the key of the image (`media`).
+- Only the images **added** are checked. A page one of whose images is gone can still be corrected.
+- `text` is the name of the source. The routes `/pages/about/medias` can neither move nor remove these links.
+
 ### Finding the records without a logo
 
 Marie wants to add the logos that are missing. She filters the list of the shops :
