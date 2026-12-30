@@ -31,6 +31,7 @@ use Psr\Http\Message\ResponseInterface as Response ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response as SlimResponse ;
 
+use tests\oihana\medias\KnownResources ;
 use tests\oihana\medias\MediaLinksModel ;
 use tests\oihana\medias\MediaPropertiesModel ;
 
@@ -125,7 +126,7 @@ final class MediaPropertiesControllerRulesTest extends TestCase
 
         $controller = new MediaPropertiesController
         (
-            ControllerContainer::create( [ 'catalogues' => $this->catalogues , 'resources' => $this->resources , 'models:shops' => $shops ] ) ,
+            ControllerContainer::create( [ 'catalogues' => $this->catalogues , 'resources' => $this->resources , 'models:shops' => $shops , 'guards:shops' => new KnownResources( [ '12' ] ) ] ) ,
             [
                 Arango::MODEL                         => $this->createStub( DocumentsModel::class ) ,
                 MediaPropertiesController::CATALOGUES => 'catalogues' ,
@@ -442,6 +443,21 @@ final class MediaPropertiesControllerRulesTest extends TestCase
         $this->assertSame( [ 1 , 1 , 2 , 3 ] , [ $page[ 'count' ] ?? null , $page[ 'limit' ] ?? null , $page[ 'offset' ] ?? null , $page[ 'total' ] ?? null ] ) ;
         $this->assertSame( 50 , $this->ask( 'unadmitted' , query : [ 'limit' => '0' ] )[ 1 ][ 'limit' ] ?? null , 'never the whole of it' ) ;
         $this->assertNull( self::at( $this->ask( 'unadmitted' , readsShops : false )[ 1 ] , 0 , 'resource' , 'name' ) , 'the name of a shop is for who reads the shops' ) ;
+    }
+
+    public function testAResourceTheCallerMayNotKnowKeepsItsPlaceInThePages() :void
+    {
+        $this->linkFourPosters() ;
+
+        $this->resources = new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' , 'title' , guard : 'guards:shops' ) ] ) ;
+
+        $this->properties->change( 'shops.photos' , [ 'maxBytes' => 150000 ] ) ;
+
+        [ , $json ] = $this->ask( 'unadmitted' ) ;
+
+        $this->assertSame( 3 , $json[ 'total' ] ?? null ) ;
+        $this->assertSame( [ '12' , '12' , null ] , array_map( static fn( mixed $link ) :mixed => is_array( $link ) ? ( $link[ 'resource' ][ 'id' ] ?? null ) : false , (array) $json[ 'result' ] ) ) ;
+        $this->assertStringNotContainsString( 'places/14' , (string) json_encode( $json , JSON_UNESCAPED_SLASHES ) ) ;
     }
 
     /**

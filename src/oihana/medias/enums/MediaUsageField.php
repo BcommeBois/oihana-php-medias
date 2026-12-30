@@ -11,7 +11,8 @@ use oihana\reflect\traits\ConstantsTrait ;
  * { "_from" : "shops/12" , … , "resource" : { "additionalType" : "shops" , "id" : "12" , "name" : "Harbour shop" } }
  * ```
  *
- * `name` is read only by a caller who may read the resource ; null for any other, and for a resource gone.
+ * `name` is read only by a caller who may read the resource ; null for any other, and for a resource gone. `id` is null, and so is
+ * the `_from` of the link, when the caller may not even know the resource ({@see \oihana\medias\interfaces\MediaResourceGuard}).
  *
  * @author  Marc Alcaraz
  * @package oihana\medias\enums
@@ -21,7 +22,7 @@ class MediaUsageField
     use ConstantsTrait ;
 
     /**
-     * The key of the resource.
+     * The key of the resource, or null.
      */
     public const string ID = 'id' ;
 

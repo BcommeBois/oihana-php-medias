@@ -179,6 +179,20 @@ $portraits->show( $colleagues , $owners ) ; // chaque fiche reçoit la photo de 
 
 Dans un contrôleur, ce sont deux options de `MediaDocumentsController` : `MediaRelation::PORTRAITS` et `MediaRelation::PORTRAIT_OWNERS`. La photo n'est pas copiée : si Paul la change, sa fiche suit. Une fiche sans compte, ou dont le compte n'a pas de photo, reçoit `null`.
 
+## Une fiche que tout le monde ne doit pas connaître
+
+`GET /medias/{id}/usages` dit où un média est utilisé, à toute personne qui voit ce média. Le **nom** d'une fiche n'est donné qu'à qui peut la lire, mais sa **clé** est donnée à tous. C'est gênant quand la clé parle d'elle-même : une page encore en préparation, `new-prices-2031`, utilise une icône que tout le monde voit.
+
+Le type de ressource nomme alors son gardien, une classe qui respecte l'interface `MediaResourceGuard` :
+
+```php
+MediaResource::GUARD => PagesGuard::class ,
+```
+
+Le gardien reçoit la requête et les clés des pages, et répond celles que cette personne ne doit pas connaître. Le lien reste, parce que le média est bien utilisé, mais il ne dit plus par quoi : `_from`, `resource.id` et `resource.name` valent `null`.
+
+La même règle vaut pour les médias qu'une propriété n'accepte plus (`/medias/properties/{id}/unadmitted`) et pour les liens qui empêchent de changer un média de catalogue. Si le gardien manque ou échoue, rien n'est répondu.
+
 ## Dans la base
 
 Un lien est une arête, de la fiche vers le média, avec le nom de la propriété et la position. Un index **unique** sur `[ _from , _to , property ]` empêche de relier deux fois le même média.

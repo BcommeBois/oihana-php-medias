@@ -4,6 +4,7 @@ namespace oihana\medias\controllers\traits ;
 
 use InvalidArgumentException ;
 use LogicException ;
+use Throwable ;
 
 use Casbin\Exceptions\CasbinException ;
 
@@ -33,7 +34,7 @@ use function oihana\medias\helpers\mediaUploadCapability ;
 /**
  * The move of a media to another catalogue : {@see move()}, `POST /medias/{id}/move` ({@see MediaMover}).
  *
- * The class that uses it uses {@see CatalogueRuleTrait}, and calls {@see initializeMove()} from its constructor.
+ * The class that uses it uses {@see CatalogueRuleTrait} and {@see MediaResourceNameTrait}, and calls {@see initializeMove()} from its constructor.
  *
  * @author  Marc Alcaraz
  * @package oihana\medias\controllers\traits
@@ -66,7 +67,8 @@ trait MediaMoveTrait
      * checked by {@see MediaMover} as a sending would check the file, and refuses with the status and the `reason` of
      * a sending ({@see self::REJECTION_STATUS}) : `sameCatalogue`, `typeNotAllowed`, `embedNotAllowed`, `tooLarge`, `tooManyPixels`,
      * `duplicate` (the record that holds the file in `media`), `catalogueFull`, `archivedCatalogue`, `unknownCatalogue`
-     * — and `409 notAdmitted` when a property the media is linked to does not take the target, its links in `usages`.
+     * — and `409 notAdmitted` when a property the media is linked to does not take the target, its links in `usages`, those of
+     * the resources the caller may not know without their start ({@see MediaResourceNameTrait::guarded()}).
      * A folder that is not one of the target : `422`, as for a sending. A media the resources use, that would lose its
      * publication or go to a closed folder : `409 used`, confirmed by `?force=true`, or `409 requiredProperty`. A media that
      * leaves a catalogue whose files are not examined for one whose files are : `422 infected`, or `503 scannerUnavailable`.
@@ -83,8 +85,10 @@ trait MediaMoveTrait
      *
      * @throws BindException    If the bind variable of the rule is already bound to another value.
      * @throws CasbinException  When a capability cannot be checked.
-     * @throws LogicException   When the controller has no move, or no temporary file can be made to read the file.
+     * @throws LogicException   When the controller has no move, no temporary file can be made to read the file, or the service of a
+     *                          guard is no guard.
      * @throws StorageException When the storage of the file cannot be read.
+     * @throws Throwable        When a guard cannot tell.
      */
     public function move( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -141,13 +145,21 @@ trait MediaMoveTrait
         }
         catch ( MediaRejectedException $rejection )
         {
+            $details = $rejection->details ;
+            $usages  = $details[ MediaMover::USAGES ] ?? null ;
+
+            if ( is_array( $usages ) )
+            {
+                $details[ MediaMover::USAGES ] = $this->guarded( $request , array_values( array_filter( $usages , is_object( ... ) ) ) ) ;
+            }
+
             return $this->fail
             (
                 $request ,
                 $response ,
                 self::REJECTION_STATUS[ $rejection->reason ] ?? HttpStatusCode::UNPROCESSABLE_ENTITY ,
                 $rejection->getMessage() ,
-                [ Output::REASON => $rejection->reason , ...$rejection->details ]
+                [ Output::REASON => $rejection->reason , ...$details ]
             ) ;
         }
         catch ( InvalidArgumentException $exception )

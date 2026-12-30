@@ -13,6 +13,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
   page is written, `sync()` sets the links after. Until then a list was checked only while it was written, too late to refuse the page.
   - It writes nothing. The refusal names the media in its detail `media`.
   - Only the media the list adds are checked : a page one of whose media went to the trash may still be corrected.
+- 2026-12-30 — A type of resource may keep some of its resources from a caller : `MediaResource::GUARD` names a `MediaResourceGuard`,
+  which tells those he may not know. Whoever saw an icon could read the key of every record that uses it, even one kept from him, and a
+  key may tell a lot.
+  - The link stays, for the media is used ; `_from`, `resource.id` and `resource.name` are null.
+  - It holds for where a media is used, for the media a property no longer takes, and for the links that refuse a move.
+  - A type without a guard changes nothing. A guard that is missing, or fails, closes the answer.
 - 2026-12-30 — The records that show a media, or show none, may be found : a filter by property, `true` or `false`, and its count.
   To add the logos that are missing, one had to go through the list of the shops page by page.
   - `mediaHeldCondition()` writes the condition of the filter, `mediaHeldExpression()` the value a facet counts. An application

@@ -82,6 +82,12 @@ final class MediaResourcesTest extends TestCase
         $this->assertTrue( MediaResource::fromArray( 'posters' , [ ...self::posters() , MediaResource::OPEN => true ] )->open ) ;
     }
 
+    public function testATypeNamesTheServiceThatKeepsItsResources() :void
+    {
+        $this->assertNull( MediaResource::fromArray( 'posters' , self::posters() )->guard , 'none unless told' ) ;
+        $this->assertSame( 'guards:posters' , MediaResource::fromArray( 'posters' , [ ...self::posters() , MediaResource::GUARD => 'guards:posters' ] )->guard ) ;
+    }
+
     /**
      * @return array<string, array{0: mixed}>
      */
@@ -136,6 +142,8 @@ final class MediaResourcesTest extends TestCase
             'an empty label'           => [ 'posters' , [ ...self::posters() , MediaResource::ALTERNATE_NAME => '' ] ] ,
             'a label of no language'   => [ 'posters' , [ ...self::posters() , MediaResource::ALTERNATE_NAME => [ 'Posters' ] ] ] ,
             'open neither true nor false' => [ 'posters' , [ ...self::posters() , MediaResource::OPEN => 'true' ] ] ,
+            'a guard not a text'       => [ 'posters' , [ ...self::posters() , MediaResource::GUARD => true ] ] ,
+            'an empty guard'           => [ 'posters' , [ ...self::posters() , MediaResource::GUARD => ' ' ] ] ,
             'fields not a table'       => [ 'posters' , [ ...self::posters() , MediaResource::FIELDS => 'image' ] ] ,
             'fields without a name'    => [ 'posters' , [ ...self::posters() , MediaResource::FIELDS => [ 'image' ] ] ] ,
             'a field that is no name'  => [ 'posters' , [ ...self::posters() , MediaResource::FIELDS => [ 'Image' => false ] ] ] ,

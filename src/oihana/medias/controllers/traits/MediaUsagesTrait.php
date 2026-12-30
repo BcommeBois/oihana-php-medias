@@ -3,6 +3,7 @@
 namespace oihana\medias\controllers\traits ;
 
 use LogicException ;
+use Throwable ;
 
 use Casbin\Exceptions\CasbinException ;
 
@@ -69,7 +70,8 @@ trait MediaUsagesTrait
      * Each link names its resource ({@see MediaUsageField}) ; its name is read only for a caller who may read the
      * resource — the route `GET {path}/:id` of its type —, null for any other, for a type the controller does not know,
      * and for a resource gone. `resourceType` tells the label and the path of its type ({@see MediaResource::type()}), null for a
-     * type the controller does not know.
+     * type the controller does not know. A resource the caller may not even know ({@see MediaResource::$guard}) is counted, not
+     * named : `_from` and the key are null.
      *
      * A media of a catalogue the caller cannot read answers `404`. A media of the trash keeps its links : they are read
      * by whoever manages its catalogue — the others get `404`, or `403` when they read the catalogue.
@@ -83,7 +85,8 @@ trait MediaUsagesTrait
      *
      * @throws BindException   If the bind variable of the rule is already bound to another value.
      * @throws CasbinException When the capability cannot be checked.
-     * @throws LogicException  When the controller has no links.
+     * @throws LogicException  When the controller has no links, or the service of a guard is no guard.
+     * @throws Throwable       When a guard cannot tell.
      */
     public function usages( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {

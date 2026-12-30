@@ -5,6 +5,7 @@ namespace oihana\medias ;
 use InvalidArgumentException ;
 
 use oihana\enums\Char ;
+use oihana\medias\interfaces\MediaResourceGuard ;
 
 use org\schema\constants\Schema ;
 
@@ -30,6 +31,9 @@ use function oihana\medias\helpers\mediaIsLabel ;
  *
  * A type whose resources are read without an account says so, `open` : there is no right to ask for before their name is told.
  *
+ * A type whose resources some people must not even know of names its `guard` ({@see MediaResourceGuard}) : a link then no longer
+ * tells them which resource it comes from.
+ *
  * ```php
  * $products = MediaResource::fromArray( 'products' ,
  * [
@@ -41,6 +45,7 @@ use function oihana\medias\helpers\mediaIsLabel ;
  *     MediaResource::FIELDS         => [ 'image' => false , 'photos' => true ] ,     // optional : true for a list
  *     MediaResource::IDENTIFIER     => 'sku' ,                                       // optional
  *     MediaResource::OPEN           => false ,                                       // optional
+ *     MediaResource::GUARD          => ProductsGuard::class ,                        // optional
  * ]) ;
  * ```
  *
@@ -66,6 +71,9 @@ final readonly class MediaResource
      *                                                         resource only ; null when there is none.
      * @param bool                              $open          Whether its resources are read without an account : their name
      *                                                         is then told to whoever reads a media they use.
+     * @param string|null                       $guard         The service that tells which resources a caller may not know, in
+     *                                                         the container : a {@see MediaResourceGuard} ; null when everybody
+     *                                                         may know them all.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -79,7 +87,8 @@ final readonly class MediaResource
         public string|array|null $alternateName = null ,
         public ?array            $fields        = null ,
         public ?string           $identifier    = null ,
-        public bool              $open          = false
+        public bool              $open          = false ,
+        public ?string           $guard         = null
     )
     {
         if ( preg_match( Catalogue::KEY_PATTERN , $key ) !== 1 )
@@ -95,6 +104,11 @@ final readonly class MediaResource
         if ( trim( $model ) === '' )
         {
             throw new InvalidArgumentException( sprintf( 'The type of resource "%s" must name the service of its model.' , $key ) ) ;
+        }
+
+        if ( $guard !== null && trim( $guard ) === '' )
+        {
+            throw new InvalidArgumentException( sprintf( 'The type of resource "%s" must name the service of its guard, or none.' , $key ) ) ;
         }
 
         if ( preg_match( self::PATH_PATTERN , $path ) !== 1 )
@@ -152,6 +166,11 @@ final readonly class MediaResource
     public const string FIELDS = 'fields' ;
 
     /**
+     * The service that tells which resources of a type a caller may not know — optional.
+     */
+    public const string GUARD = 'guard' ;
+
+    /**
      * The field that names the same resource in every instance — optional.
      */
     public const string IDENTIFIER = 'identifier' ;
@@ -204,6 +223,7 @@ final readonly class MediaResource
     [
         self::ALTERNATE_NAME ,
         self::FIELDS         ,
+        self::GUARD          ,
         self::IDENTIFIER     ,
         self::NAME           ,
         self::OPEN           ,
@@ -212,15 +232,15 @@ final readonly class MediaResource
     /**
      * Creates a type of resource from its declaration.
      *
-     * Every key is required but {@see self::ALTERNATE_NAME}, {@see self::FIELDS}, {@see self::IDENTIFIER},
-     * {@see self::NAME} and {@see self::OPEN}, and a key the type does not know is refused — a misspelled declaration would
+     * Every key is required but {@see self::ALTERNATE_NAME}, {@see self::FIELDS}, {@see self::GUARD},
+     * {@see self::IDENTIFIER}, {@see self::NAME} and {@see self::OPEN}, and a key the type does not know is refused — a misspelled declaration would
      * otherwise be dropped in silence.
      *
      * @param string       $key        The identifier of the type.
      * @param array<mixed> $definition The declaration, with {@see self::COLLECTION}, {@see self::MODEL}, {@see self::PATH},
      *                                 {@see self::NAME} when the name of a resource is not held by `name`, and, when the type
      *                                 tells them, {@see self::ALTERNATE_NAME}, {@see self::FIELDS},
-     *                                 {@see self::IDENTIFIER} and {@see self::OPEN}.
+     *                                 {@see self::GUARD}, {@see self::IDENTIFIER} and {@see self::OPEN}.
      *
      * @return MediaResource
      *
@@ -284,11 +304,18 @@ final readonly class MediaResource
             throw new InvalidArgumentException( sprintf( 'The type of resource "%s" must give its "%s", when it gives it, as true or false.' , $key , self::OPEN ) ) ;
         }
 
+        $guard = $definition[ self::GUARD ] ?? null ;
+
+        if ( $guard !== null && !is_string( $guard ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The type of resource "%s" must give its "%s", when it gives it, as a string.' , $key , self::GUARD ) ) ;
+        }
+
         /**
          * @var string|array<string, string>|null $label
          * @var array<string, bool>|null          $fields
          */
-        return new MediaResource( $key , $values[ self::COLLECTION ] , $values[ self::MODEL ] , $values[ self::PATH ] , $name , $label , $fields , $identifier , $open ) ;
+        return new MediaResource( $key , $values[ self::COLLECTION ] , $values[ self::MODEL ] , $values[ self::PATH ] , $name , $label , $fields , $identifier , $open , $guard ) ;
     }
 
     /**

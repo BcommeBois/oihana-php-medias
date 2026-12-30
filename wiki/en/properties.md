@@ -179,6 +179,20 @@ $portraits->show( $colleagues , $owners ) ; // each record gets the photo of its
 
 In a controller, these are two options of `MediaDocumentsController` : `MediaRelation::PORTRAITS` and `MediaRelation::PORTRAIT_OWNERS`. The photo is not copied : if Paul changes it, his record follows. A record without an account, or whose account has no photo, gets `null`.
 
+## A record not everybody may know
+
+`GET /medias/{id}/usages` tells where a media is used, to anyone who sees that media. The **name** of a record is given only to those who may read it, but its **key** is given to all. That is a problem when the key speaks for itself: a page still being prepared, `new-prices-2031`, uses an icon everybody sees.
+
+The type of resource then names its guard, a class that implements the interface `MediaResourceGuard`:
+
+```php
+MediaResource::GUARD => PagesGuard::class ,
+```
+
+The guard receives the request and the keys of the pages, and answers those this person must not know. The link stays, because the media is used, but it no longer tells by what: `_from`, `resource.id` and `resource.name` are `null`.
+
+The same rule applies to the media a property no longer takes (`/medias/properties/{id}/unadmitted`) and to the links that keep a media from changing catalogue. When the guard is missing or fails, nothing is answered.
+
 ## In the database
 
 A link is an edge, from the record to the media, with the name of the property and the position. A **unique** index on `[ _from , _to , property ]` prevents linking the same media twice.

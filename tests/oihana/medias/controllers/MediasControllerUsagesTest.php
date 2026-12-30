@@ -2,7 +2,9 @@
 
 namespace tests\oihana\medias\controllers ;
 
+use LogicException ;
 use ReflectionClass ;
+use stdClass ;
 
 use DI\Container ;
 
@@ -25,6 +27,7 @@ use PHPUnit\Framework\Attributes\DataProvider ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
 
+use tests\oihana\medias\KnownResources ;
 use tests\oihana\medias\MediaLinksModel ;
 use tests\oihana\medias\MediaPropertiesModel ;
 
@@ -107,9 +110,10 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
 
     /**
      * Asks where the first media is used, as a reader of the posters who may read the shops or not, with the type of
-     * the shops known to the controller or not, read without an account or not ; the shops name a resource with `title`.
+     * the shops known to the controller or not, read without an account or not, kept by a guard or not ; the shops name
+     * a resource with `title`.
      */
-    private function usages( GetModel $shops , bool $readsShops , bool $knowsShops = true , bool $open = false ) :Response
+    private function usages( GetModel $shops , bool $readsShops , bool $knowsShops = true , bool $open = false , ?object $guard = null ) :Response
     {
         $controller = $this->controller( [ 'catalogue.posters' ] ) ;
         $reflection = new ReflectionClass( MediasController::class ) ;
@@ -126,11 +130,11 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
             }
         ) ;
 
-        $named = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' , 'title' , [ 'en' => 'Shops' ] , [ 'photos' => true ] , open : $open ) ;
+        $named = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' , 'title' , [ 'en' => 'Shops' ] , [ 'photos' => true ] , open : $open , guard : $guard === null ? null : 'guards:shops' ) ;
 
         $reflection->getProperty( 'attacher'           )->setValue( $controller , $this->attacher ) ;
         $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
-        $reflection->getProperty( 'container'          )->setValue( $controller , new Container( [ 'models:shops' => $shops ] ) ) ;
+        $reflection->getProperty( 'container'          )->setValue( $controller , new Container( [ 'models:shops' => $shops , 'guards:shops' => $guard ] ) ) ;
         $reflection->getProperty( 'resources'          )->setValue( $controller , $knowsShops ? new MediaResources( [ $named ] ) : new MediaResources() ) ;
 
         $response = $controller->usages( $this->request( 'GET' , '/medias/1/usages' ) , $this->response() , [ 'id' => '1' ] ) ;
@@ -243,6 +247,51 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
         $this->assertIsArray( $result ) ;
         $this->assertSame( [ [ 'additionalType' => 'shops' , 'id' => '12' , 'name' => 'Harbour shop' ] ] , array_column( $result , 'resource' ) ) ;
         $this->assertSame( [] , $this->checked , 'no right is asked' ) ;
+    }
+
+    /**
+     * 🔑 Its key alone may say what a resource is : who may not know it learns that the media is used, never where.
+     */
+    public function testAResourceTheCallerMayNotKnowIsCountedNotNamed() :void
+    {
+        $key = $this->record() ;
+
+        foreach ( [ '12' , '13' , '14' ] as $shop )
+        {
+            $this->attacher->attach( $this->shops , $shop , 'photos' , $key ) ;
+        }
+
+        $shops = $this->createStub( GetModel::class ) ;
+        $guard = new KnownResources( [ '12' , '14' ] ) ;
+
+        $shops->method( 'get' )->willReturnCallback( static fn( array $init = [] ) :object => (object) [ 'title' => 'Shop ' . ( is_string( $init[ Arango::VALUE ] ?? null ) ? $init[ Arango::VALUE ] : '' ) ] ) ;
+
+        $response = $this->usages( $shops , true , guard : $guard ) ;
+        $result   = self::json( $response )[ 'result' ] ?? null ;
+
+        $this->assertIsArray( $result ) ;
+        $this->assertSame( [ 'places/12' , null , 'places/14' ] , array_map( static fn( mixed $link ) :mixed => is_array( $link ) ? $link[ '_from' ] : false , $result ) ) ;
+        $this->assertSame
+        (
+            [
+                [ 'additionalType' => 'shops' , 'id' => '12' , 'name' => 'Shop 12' ] ,
+                [ 'additionalType' => 'shops' , 'id' => null , 'name' => null ] ,
+                [ 'additionalType' => 'shops' , 'id' => '14' , 'name' => 'Shop 14' ] ,
+            ] ,
+            array_column( $result , 'resource' )
+        ) ;
+        $this->assertStringNotContainsString( 'places/13' , (string) $response->getBody() ) ;
+        $this->assertSame( [ [ 'shops' , [ '12' , '13' , '14' ] ] ] , $guard->asked , 'asked once, for all of them' ) ;
+    }
+
+    public function testWithoutTheGuardOfATypeNothingIsTold() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , $this->record() ) ;
+
+        $this->expectException( LogicException::class ) ;
+        $this->expectExceptionMessageMatches( '/guards:shops.*shops/' ) ;
+
+        $this->usages( $this->createStub( GetModel::class ) , true , guard : new stdClass() ) ;
     }
 
     /**
