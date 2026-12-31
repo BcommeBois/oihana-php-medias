@@ -119,6 +119,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-31 — A media taken out of the trash while the purge runs is kept. The command listed the media to purge, then removed them
+  one by one without looking again : one restored in between was told restored, then erased for good, with its links and its file.
+  - `MediaPurger::purgeTrashed()` removes a record on the condition that it is still in the trash, since the same date. When it is
+    not, it answers null and touches nothing. The command and `DELETE /medias/trash/{id}` use it.
+  - `MediaPurger::purge()` stays as it was, for a media to remove wherever it is.
+  - `command:medias:trash:purge` tells the media it kept, and no longer counts them among those purged.
+  - `POST /medias/trash/{id}` answers `404` when the media was purged meanwhile, and `DELETE /medias/trash/{id}` when it was
+    restored meanwhile.
 - 2026-12-29 — A line that groups the media of the trash (`?group=`) no longer has an empty `purgeDate` : the day of a purge is that
   of one media.
 - 2026-12-29 — The download of a whole folder by a share link names its catalogue in the journal. Its line was the only one that

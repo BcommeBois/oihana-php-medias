@@ -687,7 +687,7 @@ final readonly class MediaAttacher
     }
 
     /**
-     * Removes every link of a media — before the media is purged —, whatever set them ; the links after them move up.
+     * Removes every link of a media — when the media is purged —, whatever set them ; the links after them move up.
      *
      * @param string $media The key of the media.
      *

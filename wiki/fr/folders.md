@@ -55,6 +55,8 @@ DELETE /medias/trash/42   le média est effacé pour toujours
 
 Un média dans la corbeille disparaît de toutes les autres lectures. Il y reste le nombre de jours de son catalogue (`trashDays`), puis la [commande de purge](commands.md) l'efface, et son fichier avec lui si aucune autre fiche ne le partage.
 
+Un média sorti de la corbeille pendant que la purge travaille est gardé, avec ses liens et son fichier : la commande l'écrit, « kept, out of the trash meanwhile ». S'il est jeté de nouveau, il a un nouveau délai complet. Si la purge est passée la première, `POST /medias/trash/42` répond `404`.
+
 ## Un média utilisé ailleurs
 
 Jeter le logo d'un magasin ferait disparaître ce logo de la fiche du magasin. La médiathèque refuse donc une première fois :

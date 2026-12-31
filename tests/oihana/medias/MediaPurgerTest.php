@@ -7,11 +7,18 @@ use oihana\files\storage\DiskStorage ;
 use oihana\medias\Catalogue ;
 use oihana\medias\Catalogues ;
 use oihana\medias\enums\MediaCompanionRole ;
+use oihana\medias\enums\MediaLinkField ;
 use oihana\medias\enums\MediaNature ;
 use oihana\medias\enums\MediaProp ;
+use oihana\medias\MediaAttacher ;
 use oihana\medias\MediaCompanion ;
+use oihana\medias\MediaProperties ;
 use oihana\medias\MediaPurger ;
+use oihana\medias\MediaResources ;
 use oihana\medias\Storages ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\DeleteModel ;
+use oihana\models\interfaces\ListModel ;
 
 use org\schema\constants\Schema ;
 
@@ -107,7 +114,26 @@ final class MediaPurgerTest extends TestCase
         return $this->root . '/' . hashPath( $sha256 ) ;
     }
 
-    private function purger() :MediaPurger
+    /**
+     * The links, with one from a visit to a media.
+     */
+    private function linked( string $key ) :MediaLinksModel
+    {
+        $links = new MediaLinksModel() ;
+
+        $links->edges[ '7001' ] =
+        [
+            Schema::_KEY             => '7001' ,
+            Schema::_FROM            => 'events/12' ,
+            Schema::_TO              => 'medias/' . $key ,
+            Schema::ADDITIONAL_TYPE  => 'visits' ,
+            MediaLinkField::PROPERTY => 'photo' ,
+        ] ;
+
+        return $links ;
+    }
+
+    private function purger( ?MediaLinksModel $links = null ) :MediaPurger
     {
         return new MediaPurger
         (
@@ -118,7 +144,8 @@ final class MediaPurgerTest extends TestCase
             ]) ,
             new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ,
             $this->model ,
-            fn() :string => self::NOW
+            fn() :string => self::NOW ,
+            $links === null ? null : new MediaAttacher( $links , $this->model , new MediaProperties( new MediaPropertiesModel() , new MediaResources( [] ) , new Catalogues( [] ) ) , 'medias' )
         ) ;
     }
 
@@ -298,6 +325,94 @@ final class MediaPurgerTest extends TestCase
         $this->hosted( '1' , 'posters' , 'a' ) ;
 
         $this->assertFalse( $this->purger()->purge( (object) [ Schema::NAME => 'nothing' ] ) ) ;
+        $this->assertNull( $this->purger()->purgeTrashed( (object) [ Schema::NAME => 'nothing' ] ) ) ;
         $this->assertCount( 1 , $this->model->records ) ;
+    }
+
+    public function testAMediaOfTheTrashIsRemovedWithItsLinksAndItsFiles() :void
+    {
+        $path    = $this->hosted( '1' , 'posters' , 'a' , '2027-01-01T00:00:00.123Z' ) ;
+        $picture = $this->picture( 0 , 'its first page' ) ;
+        $links   = $this->linked( '1' ) ;
+
+        $media = (object) [ ...$this->model->records[ 0 ] , MediaProp::TRASHED => '2027-01-01T00:00:00Z' ] ; // read to the second
+
+        $this->assertTrue( $this->purger( $links )->purgeTrashed( $media ) ) ;
+
+        $this->assertSame( [] , $this->model->records ) ;
+        $this->assertSame( [] , $links->edges ) ;
+        $this->assertFileDoesNotExist( $path    ) ;
+        $this->assertFileDoesNotExist( $picture ) ;
+    }
+
+    public function testAFileOfTheTrashAnotherRecordHoldsStays() :void
+    {
+        $path = $this->hosted( '1' , 'posters'  , 'same' , '2027-01-01T00:00:00.000Z' ) ;
+        $this->hosted( '2' , 'invoices' , 'same' ) ;
+
+        $this->assertFalse( $this->purger()->purgeTrashed( (object) $this->model->records[ 0 ] ) ) ;
+
+        $this->assertSame( [ '2' ] , array_column( $this->model->records , Schema::_KEY ) ) ;
+        $this->assertFileExists( $path ) ;
+    }
+
+    /**
+     * The media is restored between its reading and its purge : nothing of it is touched.
+     */
+    public function testAMediaRestoredMeanwhileKeepsItsRecordItsLinksAndItsFiles() :void
+    {
+        $path    = $this->hosted( '1' , 'posters' , 'a' , '2027-01-01T00:00:00.000Z' ) ;
+        $picture = $this->picture( 0 , 'its first page' ) ;
+        $links   = $this->linked( '1' ) ;
+        $expired = $this->purger()->expired() ;
+
+        $this->model->records[ 0 ][ MediaProp::TRASHED ] = null ;
+
+        $this->assertNull( $this->purger( $links )->purgeTrashed( $expired[ 0 ] ) ) ;
+
+        $this->assertCount( 1 , $this->model->records ) ;
+        $this->assertCount( 1 , $links->edges ) ;
+        $this->assertFileExists( $path    ) ;
+        $this->assertFileExists( $picture ) ;
+    }
+
+    public function testAMediaRestoredThenThrownAwayAgainHasItsDaysBeforeIt() :void
+    {
+        $path    = $this->hosted( '1' , 'posters' , 'a' , '2027-01-01T00:00:00.000Z' ) ;
+        $expired = $this->purger()->expired() ;
+
+        $this->model->records[ 0 ][ MediaProp::TRASHED ] = self::NOW ;
+
+        $this->assertNull( $this->purger()->purgeTrashed( $expired[ 0 ] ) ) ;
+
+        $this->assertCount( 1 , $this->model->records ) ;
+        $this->assertFileExists( $path ) ;
+    }
+
+    public function testTheRemovalFromTheTrashCarriesItsConditions() :void
+    {
+        $model = $this->createMockForIntersectionOfInterfaces( [ CountModel::class , DeleteModel::class , ListModel::class ] ) ;
+
+        $model->expects( $this->once() )->method( 'delete' )->with
+        ([
+            Arango::BINDS      => [ MediaPurger::BIND_TRASHED => '2027-01-01T00:00:00Z' ] ,
+            Arango::CONDITIONS => [ 'doc.trashed != null' , 'DATE_FORMAT(doc.trashed,"%yyyy-%mm-%ddT%hh:%ii:%ssZ") == @' . MediaPurger::BIND_TRASHED ] ,
+            Arango::VALUE      => '1' ,
+        ])
+        ->willReturn( null ) ;
+
+        $purger = new MediaPurger( new Catalogues( [] ) , new Storages( [] ) , $model ) ;
+
+        $this->assertNull( $purger->purgeTrashed( (object) [ Schema::_KEY => '1' , MediaProp::TRASHED => '2027-01-01T00:00:00.123Z' ] ) ) ;
+    }
+
+    public function testARecordReadWithoutItsDateIsRemovedFromTheTrashOnly() :void
+    {
+        $this->hosted( '1' , 'posters' , 'a' , '2027-01-01T00:00:00.000Z' ) ;
+        $this->hosted( '2' , 'posters' , 'b' ) ;
+
+        $this->assertNotNull( $this->purger()->purgeTrashed( (object) [ Schema::_KEY => '1' ] ) ) ;
+        $this->assertNull   ( $this->purger()->purgeTrashed( (object) [ Schema::_KEY => '2' ] ) ) ;
+        $this->assertSame( [ '2' ] , array_column( $this->model->records , Schema::_KEY ) ) ;
     }
 }

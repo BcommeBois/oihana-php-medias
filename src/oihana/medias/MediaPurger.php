@@ -19,6 +19,7 @@ use oihana\models\interfaces\ListModel ;
 use org\schema\constants\Schema ;
 
 use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\functions\dates\dateFormat ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\arango\db\operators\lessThanOrEqual ;
 use function oihana\arango\db\operators\notEqual ;
@@ -37,16 +38,21 @@ use function oihana\medias\helpers\mediaTrashCondition ;
  * gone, whether that record is in the trash or not. The files kept with the media ({@see MediaCompanion}) go the same way,
  * those of a media of another site too.
  *
- * The links of the media to the resources go first ({@see MediaAttacher::detachMedia()}), when the way out has them ;
- * the record second, the file last : a failure between them leaves a file without a record, which a diagnosis finds
- * and nobody loses, never a record without its file.
+ * Two ways to remove a record :
+ *
+ * - {@see purgeTrashed()} empties the trash : a media taken out of it since it was read stays, with its links and its file ;
+ * - {@see purge()} removes a media wherever it is : the one a refusal leaves behind, those of a catalogue destroyed.
+ *
+ * The file goes last, after the record and its links to the resources ({@see MediaAttacher::detachMedia()}) : a failure
+ * between them leaves a link or a file without a record, which a diagnosis finds and nobody loses, never a record without
+ * its file.
  *
  * ```php
  * $purger = new MediaPurger( $catalogues , $storages , $model ) ;
  *
  * foreach ( $purger->expired() as $media )
  * {
- *     $purger->purge( $media ) ;
+ *     $purger->purgeTrashed( $media ) ;
  * }
  * ```
  *
@@ -103,6 +109,11 @@ final class MediaPurger
     public const string BIND_STORAGE = 'mediaPurgerStorage' ;
 
     /**
+     * The bind variable of the date a record went to the trash, when it is removed from it.
+     */
+    public const string BIND_TRASHED = 'mediaPurgerTrashed' ;
+
+    /**
      * The fields a purge reads — the storage among them, which no reading of the API returns.
      */
     public const array FIELDS =
@@ -116,6 +127,12 @@ final class MediaPurger
         MediaProp::STORAGE    => Filter::DEFAULT  ,
         MediaProp::TRASHED    => Filter::DATETIME ,
     ] ;
+
+    /**
+     * The format of the date a record went to the trash, as {@see Filter::DATETIME} reads it : to the second, when the date
+     * written has its milliseconds.
+     */
+    private const string TRASHED_FORMAT = '%yyyy-%mm-%ddT%hh:%ii:%ssZ' ;
 
     /**
      * The injected clock, if any.
@@ -190,7 +207,7 @@ final class MediaPurger
 
     /**
      * Removes the links of a record, the record for good, then its file and those kept with it, each when no other record
-     * holds it.
+     * holds it. The record goes wherever it is, in the trash or not : {@see purgeTrashed()} empties the trash.
      *
      * @param object $media The record, with the fields of {@see self::FIELDS}.
      *
@@ -202,11 +219,7 @@ final class MediaPurger
      */
     public function purge( object $media ) :bool
     {
-        $text = static fn( string $property ) :?string => is_string( $media->{ $property } ?? null ) && $media->{ $property } !== '' ? $media->{ $property } : null ;
-
-        $key        = $text( Schema::_KEY       ) ;
-        $sha256     = $text( Schema::SHA256     ) ;
-        $storageKey = $text( MediaProp::STORAGE ) ;
+        $key = self::text( $media , Schema::_KEY ) ;
 
         if ( $key === null )
         {
@@ -217,19 +230,60 @@ final class MediaPurger
 
         $this->model->delete( [ Arango::VALUE => $key ] ) ;
 
-        if ( $storageKey === null )
+        return $this->releaseFiles( $media ) ;
+    }
+
+    /**
+     * Removes a record of the trash for good, then its links, its file and those kept with it — unless it came out of the
+     * trash since it was read : nothing is touched then.
+     *
+     * The condition is in the removal itself : between a reading and a purge, a media may be restored. One restored, then
+     * thrown away again, stays too : it has the days of its catalogue before it again.
+     *
+     * ```php
+     * $purger->purgeTrashed( $media ) ; // true : the record and its file ; false : the record ; null : nothing
+     * ```
+     *
+     * @param object $media The record, with the fields of {@see self::FIELDS}.
+     *
+     * @return bool|null What {@see purge()} answers ; null when the record is no longer in the trash as it was read, or is
+     *                   gone.
+     *
+     * @throws BindException
+     * @throws DateInvalidTimeZoneException
+     * @throws DateMalformedStringException
+     * @throws StorageException When a file cannot be erased.
+     */
+    public function purgeTrashed( object $media ) :?bool
+    {
+        $key = self::text( $media , Schema::_KEY ) ;
+
+        if ( $key === null )
         {
-            return false ;
+            return null ;
         }
 
-        $erased = $sha256 !== null && $text( MediaProp::NATURE ) === MediaNature::HOSTED && $this->release( $storageKey , $sha256 ) ;
+        $binds      = [] ;
+        $conditions = [ mediaTrashCondition( true ) ] ;
+        $trashed    = self::text( $media , MediaProp::TRASHED ) ;
 
-        foreach ( MediaCompanion::of( $media ) as $companion )
+        if ( $trashed !== null )
         {
-            $this->release( $storageKey , $companion->sha256 ) ;
+            $conditions[] = equal
+            (
+                dateFormat( key( MediaProp::TRASHED , AQL::DOC ) , self::TRASHED_FORMAT ) ,
+                aqlBind( formatDateTime( $trashed , format : DateFormat::ZULU ) , $binds , self::BIND_TRASHED )
+            ) ;
         }
 
-        return $erased ;
+        if ( $this->model->delete( [ Arango::BINDS => $binds , Arango::CONDITIONS => $conditions , Arango::VALUE => $key ] ) === null )
+        {
+            return null ;
+        }
+
+        $this->attacher?->detachMedia( $key ) ;
+
+        return $this->releaseFiles( $media ) ;
     }
 
     /**
@@ -300,5 +354,50 @@ final class MediaPurger
         $conditions = mediaHolderConditions( $storageKey , $sha256 , $binds , self::BIND_STORAGE , self::BIND_SHA256 ) ;
 
         return $this->model->count( [ Arango::CONDITIONS => $conditions , Arango::BINDS => $binds ] ) ;
+    }
+
+    /**
+     * Erases the file of a record just removed, and those kept with it, each when no other record holds it.
+     *
+     * @param object $media The record, with the fields of {@see self::FIELDS}.
+     *
+     * @return bool True when the file of the media was erased.
+     *
+     * @throws BindException
+     * @throws StorageException When a file cannot be erased.
+     */
+    private function releaseFiles( object $media ) :bool
+    {
+        $sha256     = self::text( $media , Schema::SHA256     ) ;
+        $storageKey = self::text( $media , MediaProp::STORAGE ) ;
+
+        if ( $storageKey === null )
+        {
+            return false ;
+        }
+
+        $erased = $sha256 !== null && self::text( $media , MediaProp::NATURE ) === MediaNature::HOSTED && $this->release( $storageKey , $sha256 ) ;
+
+        foreach ( MediaCompanion::of( $media ) as $companion )
+        {
+            $this->release( $storageKey , $companion->sha256 ) ;
+        }
+
+        return $erased ;
+    }
+
+    /**
+     * Returns a property of a record as a text, null when it is empty or no text.
+     *
+     * @param object $media    The record.
+     * @param string $property The name of the property.
+     *
+     * @return string|null
+     */
+    private static function text( object $media , string $property ) :?string
+    {
+        $value = $media->{ $property } ?? null ;
+
+        return is_string( $value ) && $value !== '' ? $value : null ;
     }
 }

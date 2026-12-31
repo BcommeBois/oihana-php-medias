@@ -2,10 +2,12 @@
 
 namespace tests\oihana\medias ;
 
+use Closure ;
 use RuntimeException ;
 
 use oihana\arango\db\enums\Clause ;
 use oihana\arango\enums\Arango ;
+use oihana\core\date\DateFormat ;
 use oihana\medias\embeds\MediaEmbedRecorder ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaSource ;
@@ -28,6 +30,7 @@ use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\medias\MediaObject ;
 
+use function oihana\core\date\formatDateTime ;
 use function oihana\medias\helpers\mediaTrashCondition ;
 
 /**
@@ -60,6 +63,13 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
      * The condition that leaves the closed folders aside.
      */
     private const string OPEN = 'doc.closedIn == null' ;
+
+    /**
+     * What happens just before the next writing, as another caller would do it at that moment ; it happens once.
+     *
+     * @var (Closure():void)|null
+     */
+    public ?Closure $before = null ;
 
     /**
      * Whether the next insert fails, as a database that is down.
@@ -158,12 +168,14 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
     }
 
     /**
-     * Removes the record of a key.
+     * Removes the record of a key, under the conditions of the trash it is given.
      *
      * @param array<mixed> $init
      */
     public function delete( array $init = [] ) :?object
     {
+        $this->meanwhile() ;
+
         $values = $init[ Arango::VALUE ] ?? null ;
 
         if ( is_array( $values ) )
@@ -174,7 +186,7 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
 
         foreach ( $this->records as $index => $record )
         {
-            if ( $record[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) )
+            if ( $record[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) && self::isTrashedAs( $record , $init ) )
             {
                 array_splice( $this->records , $index , 1 ) ;
                 return $this->document( $record ) ;
@@ -361,15 +373,17 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
     }
 
     /**
-     * Changes the properties of the record of a key.
+     * Changes the properties of the record of a key, under the conditions of the trash it is given.
      *
      * @param array<mixed> $init
      */
     public function update( array $init = [] ) :mixed
     {
+        $this->meanwhile() ;
+
         foreach ( $this->records as $index => $record )
         {
-            if ( $record[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) )
+            if ( $record[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) && self::isTrashedAs( $record , $init ) )
             {
                 $doc    = $init[ Arango::DOC ] ?? [] ;
                 $former = $record ;
@@ -386,6 +400,40 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
         }
 
         return null ;
+    }
+
+    /**
+     * Whether a record meets the conditions of the trash of a writing : in it, and since the date bound, to the second.
+     *
+     * @param array<string, mixed> $record The record.
+     * @param array<mixed>         $init   The options of the writing.
+     */
+    private static function isTrashedAs( array $record , array $init ) :bool
+    {
+        if ( !in_array( mediaTrashCondition( true ) , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) )
+        {
+            return true ;
+        }
+
+        $trashed = $record[ MediaProp::TRASHED ] ?? null ;
+        $since   = ( (array) ( $init[ Arango::BINDS ] ?? [] ) )[ MediaPurger::BIND_TRASHED ] ?? null ;
+
+        return is_string( $trashed ) && ( $since === null || formatDateTime( $trashed , format : DateFormat::ZULU ) === $since ) ;
+    }
+
+    /**
+     * Lets happen what was set to, once.
+     */
+    private function meanwhile() :void
+    {
+        $before = $this->before ;
+
+        $this->before = null ;
+
+        if ( $before !== null )
+        {
+            $before() ;
+        }
     }
 
     /**

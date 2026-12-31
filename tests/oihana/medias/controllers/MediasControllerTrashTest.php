@@ -284,6 +284,44 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
         $this->assertFileDoesNotExist( $this->root . '/' . hashPath( self::hash( $file ) ) ) ;
     }
 
+    /**
+     * The media is purged between its reading and its restoration : nothing says it is back.
+     */
+    public function testAMediaPurgedMeanwhileIsNotRestored() :void
+    {
+        $key = $this->record( 'posters' , $this->png() ) ;
+
+        $this->ask( 'delete' , self::MANAGER , $key ) ;
+
+        $this->records->before = function() use ( $key ) :void
+        {
+            $this->records->delete( [ Arango::VALUE => $key ] ) ;
+        } ;
+
+        $this->assertSame( 404 , $this->ask( 'restore' , self::MANAGER , $key )->getStatusCode() ) ;
+        $this->assertNull( $this->records->find( $key ) ) ;
+    }
+
+    /**
+     * The media is restored between its reading and its purge : it stays, with its file.
+     */
+    public function testAMediaRestoredMeanwhileIsNotPurged() :void
+    {
+        $file = $this->png() ;
+        $key  = $this->record( 'posters' , $file ) ;
+
+        $this->ask( 'delete' , self::MANAGER , $key ) ;
+
+        $this->records->before = function() use ( $key ) :void
+        {
+            $this->records->update( [ Arango::DOC => [ MediaProp::TRASHED => null ] , Arango::VALUE => $key ] ) ;
+        } ;
+
+        $this->assertSame( 404 , $this->ask( 'purge' , self::MANAGER , $key )->getStatusCode() ) ;
+        $this->assertNotNull( $this->records->find( $key ) ) ;
+        $this->assertFileExists( $this->root . '/' . hashPath( self::hash( $file ) ) ) ;
+    }
+
     public function testAFileHeldByAnotherRecordStays() :void
     {
         $manager = [ 'catalogue.invoices' , 'manage.invoices' ] ;

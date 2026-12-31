@@ -10,6 +10,7 @@ use Casbin\Exceptions\CasbinException ;
 
 use DI\Container ;
 
+use oihana\arango\db\options\UpdateOptions ;
 use oihana\arango\enums\Arango ;
 use oihana\enums\Char ;
 use oihana\enums\http\HttpStatusCode ;
@@ -125,8 +126,9 @@ trait MediaTrashTrait
     /**
      * Removes a media of the trash for good : `DELETE /medias/trash/{id}`.
      *
-     * The record goes, then its file when no other record holds it ({@see MediaPurger}). A media that is not in the
-     * trash, or that the caller cannot read, answers `404` ; one he may not erase ({@see MediaAccess::purges()}), `403`.
+     * The record goes, then its file when no other record holds it ({@see MediaPurger::purgeTrashed()}). A media that is not
+     * in the trash, or no longer when it is removed, or that the caller cannot read, answers `404` ; one he may not erase
+     * ({@see MediaAccess::purges()}), `403`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -135,10 +137,12 @@ trait MediaTrashTrait
      *
      * @return mixed `204`, or whether the file was erased without a response.
      *
-     * @throws BindException    If the bind variable of the rule is already bound to another value.
-     * @throws CasbinException  When the capability cannot be checked.
-     * @throws LogicException   When the controller has no way out.
-     * @throws StorageException When the file cannot be erased.
+     * @throws BindException                If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException              When the capability cannot be checked.
+     * @throws DateInvalidTimeZoneException
+     * @throws DateMalformedStringException
+     * @throws LogicException               When the controller has no way out.
+     * @throws StorageException             When the file cannot be erased.
      */
     public function purge( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -151,7 +155,12 @@ trait MediaTrashTrait
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
 
-        $erased = $purger->purge( $media ) ;
+        $erased = $purger->purgeTrashed( $media ) ;
+
+        if ( $erased === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
 
         return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? $erased ;
     }
@@ -161,7 +170,7 @@ trait MediaTrashTrait
      *
      * `trashed` and `trashedBy` are cleared, and the record is answered. A media whose folder is gone goes back to the
      * root of its catalogue (`isPartOf` null, `ancestors` empty) — or, in a closed folder, to that folder : a media thrown
-     * away there never comes back out of it. A media that is not in the trash, or that the caller cannot
+     * away there never comes back out of it. A media that is not in the trash, or purged meanwhile, or that the caller cannot
      * read, answers `404` ; one he may not take from its place ({@see MediaAccess::leaves()}), `403`.
      *
      * @param Request|null        $request  The request.
@@ -197,7 +206,18 @@ trait MediaTrashTrait
             $fields[ MediaProp::ANCESTORS ] = $closedIn === null ? [] : ( $this->folders?->ancestorsOf( $closedIn ) ?? [ $closedIn ] ) ;
         }
 
-        $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
+        $restored = $this->model->update
+        ([
+            Arango::CONDITIONS => [ mediaTrashCondition( true ) ] ,
+            Arango::DOC        => $fields ,
+            Arango::OPTIONS    => [ UpdateOptions::EXCLUSIVE => true ] ,
+            Arango::VALUE      => $key ,
+        ]) ;
+
+        if ( $restored === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
 
         return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;
     }

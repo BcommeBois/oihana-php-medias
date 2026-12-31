@@ -42,7 +42,8 @@ use function oihana\core\container\resolveDependency ;
  * - `--yes` (or `-y`) removes ;
  * - `--limit <n>` caps the records read in each catalogue, on one run.
  *
- * A record that cannot be purged is reported, and the others go on ; the command then ends on a failure.
+ * A record that cannot be purged is reported, and the others go on ; the command then ends on a failure. A media taken out of
+ * the trash while the command runs is kept, and told ({@see MediaPurger::purgeTrashed()}).
  *
  * ```shell
  * bin/console.php command:medias:trash:purge
@@ -302,6 +303,7 @@ class MediasTrashPurgeCommand extends Kernel
 
         $failures = 0 ;
         $files    = 0 ;
+        $kept     = 0 ;
 
         foreach ( $expired as $media )
         {
@@ -323,7 +325,15 @@ class MediasTrashPurgeCommand extends Kernel
 
             try
             {
-                $erased = $this->purger->purge( $media ) ;
+                $erased = $this->purger->purgeTrashed( $media ) ;
+
+                if ( $erased === null )
+                {
+                    $kept++ ;
+                    $io->writeln( $line . ' — kept, out of the trash meanwhile' ) ;
+                    continue ;
+                }
+
                 $files += $erased ? 1 : 0 ;
                 $io->writeln( $line . ( $erased ? ' — purged, file erased' : ' — purged, file kept' ) ) ;
             }
@@ -344,13 +354,20 @@ class MediasTrashPurgeCommand extends Kernel
             return true ;
         }
 
+        $purged = $count - $failures - $kept ;
+
+        if ( $kept > 0 )
+        {
+            $io->writeln( sprintf( '  <comment>%d media kept, out of the trash meanwhile.</comment>' , $kept ) ) ;
+        }
+
         if ( $failures > 0 )
         {
-            $io->error( sprintf( '%d media purged, %d failed ; %d files erased.' , $count - $failures , $failures , $files ) ) ;
+            $io->error( sprintf( '%d media purged, %d failed ; %d files erased.' , $purged , $failures , $files ) ) ;
             return false ;
         }
 
-        $io->success( sprintf( '%d media purged ; %d files erased.' , $count , $files ) ) ;
+        $io->success( sprintf( '%d media purged ; %d files erased.' , $purged , $files ) ) ;
 
         return true ;
     }

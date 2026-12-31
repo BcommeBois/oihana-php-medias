@@ -55,6 +55,8 @@ DELETE /medias/trash/42   the media is erased for good
 
 A media in the trash disappears from every other reading. It stays there for the number of days of its catalogue (`trashDays`), then the [purge command](commands.md) erases it, and its file with it when no other record shares it.
 
+A media taken out of the trash while the purge runs is kept, with its links and its file : the command tells it, "kept, out of the trash meanwhile". Thrown away again, it has all its days before it. When the purge came first, `POST /medias/trash/42` answers `404`.
+
 ## A media used elsewhere
 
 Throwing away the logo of a shop would remove this logo from the record of the shop. The media library therefore refuses a first time :

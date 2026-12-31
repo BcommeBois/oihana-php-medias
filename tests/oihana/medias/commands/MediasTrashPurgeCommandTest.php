@@ -187,6 +187,27 @@ final class MediasTrashPurgeCommandTest extends TestCase
         $this->assertSame( [ '7' ] , array_column( $this->model->records , Schema::_KEY ) ) ;
     }
 
+    /**
+     * The media is restored while the command runs, after it was listed : it stays, the next one leaves.
+     */
+    public function testAMediaRestoredMeanwhileIsKeptAndTold() :void
+    {
+        $this->model->records[] = [ ...$this->model->records[ 0 ] , Schema::_KEY => '8' , Schema::NAME => 'Older poster' ] ;
+
+        $this->model->before = function() :void
+        {
+            $this->model->records[ 0 ][ MediaProp::TRASHED ] = null ;
+        } ;
+
+        $tester = $this->tester() ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--yes' => true ] ) ) ;
+        $this->assertMatchesRegularExpression( '/7 · posters · Old poster .* — kept, out of the trash meanwhile/' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '1 media kept, out of the trash meanwhile.' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '1 media purged ; 0 files erased.' , $tester->getDisplay() ) ;
+        $this->assertSame( [ '7' ] , array_column( $this->model->records , Schema::_KEY ) ) ;
+    }
+
     public function testNothingToPurge() :void
     {
         $this->model->records = [] ;
