@@ -185,41 +185,17 @@ trait MediaTrashTrait
      */
     public function restore( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $media = $this->managed( $request , $args , true , $denial , static fn( MediaAccess $access ) :bool => $access->leaves() ) ;
+        // Its folder checked and the media written together : the folder does not go in between.
 
-        if ( $media === null )
+        $work   = fn() :int => $this->takeOut( $request , $args ) ;
+        $status = $this->folders === null ? $work() : $this->folders->atomic( $work ) ;
+
+        if ( $status !== HttpStatusCode::OK )
         {
-            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+            return $this->fail( $request , $response , is_int( $status ) ? $status : HttpStatusCode::NOT_FOUND ) ;
         }
 
-        $key       = $this->keyOf( $args ) ;
-        $fields    = [ MediaProp::TRASHED => null , MediaProp::TRASHED_BY => null , MediaProp::PURGE_DATE => null ] ;
-        $folder    = $media->{ Schema::IS_PART_OF } ?? null ;
-        $catalogue = $media->{ MediaProp::CATALOGUE  } ?? null ;
-
-        if ( is_string( $folder ) && $folder !== '' && $this->folders?->belongsTo( $folder , is_string( $catalogue ) ? $catalogue : '' ) !== true )
-        {
-            $closedIn = self::text( $media , MediaProp::CLOSED_IN ) ;
-            $closedIn = $closedIn === Char::EMPTY ? null : $closedIn ;
-
-            $fields[ Schema::IS_PART_OF   ] = $closedIn ;
-            $fields[ MediaProp::ANCESTORS ] = $closedIn === null ? [] : ( $this->folders?->ancestorsOf( $closedIn ) ?? [ $closedIn ] ) ;
-        }
-
-        $restored = $this->model->update
-        ([
-            Arango::CONDITIONS => [ mediaTrashCondition( true ) ] ,
-            Arango::DOC        => $fields ,
-            Arango::OPTIONS    => [ UpdateOptions::EXCLUSIVE => true ] ,
-            Arango::VALUE      => $key ,
-        ]) ;
-
-        if ( $restored === null )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
-        }
-
-        return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;
+        return $this->success( $request , $response , $this->readMedia( $request , $this->keyOf( $args ) ) ) ;
     }
 
     /**
@@ -263,5 +239,50 @@ trait MediaTrashTrait
         $this->purger = $purger instanceof MediaPurger ? $purger : null ;
 
         return $this ;
+    }
+
+    /**
+     * Takes a media out of the trash, back to its folder or to what remains of its place : the work of the transaction of
+     * {@see restore()}.
+     *
+     * @param Request|null        $request The request.
+     * @param array<string,mixed> $args    The arguments of the route : `id`, the key of the media.
+     *
+     * @return int The status of the answer : `200`, `403` or `404`.
+     *
+     * @throws BindException   If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException When a capability cannot be checked.
+     */
+    private function takeOut( ?Request $request , array $args ) :int
+    {
+        $media = $this->managed( $request , $args , true , $denial , static fn( MediaAccess $access ) :bool => $access->leaves() ) ;
+
+        if ( $media === null )
+        {
+            return $denial ?? HttpStatusCode::NOT_FOUND ;
+        }
+
+        $fields    = [ MediaProp::TRASHED => null , MediaProp::TRASHED_BY => null , MediaProp::PURGE_DATE => null ] ;
+        $folder    = $media->{ Schema::IS_PART_OF } ?? null ;
+        $catalogue = $media->{ MediaProp::CATALOGUE  } ?? null ;
+
+        if ( is_string( $folder ) && $folder !== '' && $this->folders?->belongsTo( $folder , is_string( $catalogue ) ? $catalogue : '' ) !== true )
+        {
+            $closedIn = self::text( $media , MediaProp::CLOSED_IN ) ;
+            $closedIn = $closedIn === Char::EMPTY ? null : $closedIn ;
+
+            $fields[ Schema::IS_PART_OF   ] = $closedIn ;
+            $fields[ MediaProp::ANCESTORS ] = $closedIn === null ? [] : ( $this->folders?->ancestorsOf( $closedIn ) ?? [ $closedIn ] ) ;
+        }
+
+        $restored = $this->model->update
+        ([
+            Arango::CONDITIONS => [ mediaTrashCondition( true ) ] ,
+            Arango::DOC        => $fields ,
+            Arango::OPTIONS    => [ UpdateOptions::EXCLUSIVE => true ] ,
+            Arango::VALUE      => $this->keyOf( $args ) ,
+        ]) ;
+
+        return $restored === null ? HttpStatusCode::NOT_FOUND : HttpStatusCode::OK ;
     }
 }

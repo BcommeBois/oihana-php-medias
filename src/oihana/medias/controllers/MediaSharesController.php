@@ -299,25 +299,36 @@ class MediaSharesController extends DocumentsController
      */
     public function delete( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $share = $this->governed( $request , $args , $denial , outside : $outside ) ;
+        $share    = null ;
+        $managers = [] ;
 
-        if ( $share === null )
-        {
-            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
-        }
-
-        $managers = $this->managersOf( $share , $outside ) ;
+        // Checked and removed together : two who manage a closed folder never leave it at the same moment.
 
         try
         {
-            $this->shares->assertManaged( $share ) ;
+            $this->shares->atomic( function() use ( $args , &$denial , &$managers , $request , &$share ) :void
+            {
+                $share = $this->governed( $request , $args , $denial , outside : $outside ) ;
+
+                if ( $share !== null )
+                {
+                    $managers = $this->managersOf( $share , $outside ) ;
+
+                    $this->shares->assertManaged( $share ) ;
+                    $this->shares->remove( [ $this->keyOf( $args ) ] ) ;
+                }
+            }) ;
         }
         catch ( MediaShareRefusedException $refusal )
         {
             return $this->refused( $request , $response , $refusal ) ;
         }
 
-        $this->shares->remove( [ $this->keyOf( $args ) ] ) ;
+        if ( $share === null )
+        {
+            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
         $this->tellManagers( $request , MediaClosedChange::REMOVED , $share , $managers ) ;
 
         return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? true ;
@@ -446,27 +457,45 @@ class MediaSharesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $error ) ;
         }
 
-        $share = $this->governed( $request , $args , $denial , $access , $outside ) ;
+        $changed  = null ;
+        $managers = [] ;
+        $self     = false ;
 
-        if ( $share === null )
-        {
-            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
-        }
-
-        if ( $outside && $this->shares->recipientOf( $share ) === [ MediaShareRecipient::USER , $this->account( $request ) ] )
-        {
-            return $this->refusedSelf( $request , $response ) ;
-        }
-
-        $managers = $this->managersOf( $share , $outside ) ;
+        // Checked and written together : two who manage a closed folder never leave it at the same moment.
 
         try
         {
-            $changed = $this->shares->update( $share , $body , $access?->ceiling() ?? MediaShareRole::VIEW , $access?->offers() ?? [] ) ;
+            $this->shares->atomic( function() use ( $args , $body , &$changed , &$denial , &$managers , $request , &$self ) :void
+            {
+                $share = $this->governed( $request , $args , $denial , $access , $outside ) ;
+
+                if ( $share === null )
+                {
+                    return ;
+                }
+
+                $self = $outside && $this->shares->recipientOf( $share ) === [ MediaShareRecipient::USER , $this->account( $request ) ] ;
+
+                if ( !$self )
+                {
+                    $managers = $this->managersOf( $share , $outside ) ;
+                    $changed  = $this->shares->update( $share , $body , $access?->ceiling() ?? MediaShareRole::VIEW , $access?->offers() ?? [] ) ;
+                }
+            }) ;
         }
         catch ( MediaShareRefusedException $refusal )
         {
             return $this->refused( $request , $response , $refusal ) ;
+        }
+
+        if ( $self )
+        {
+            return $this->refusedSelf( $request , $response ) ;
+        }
+
+        if ( $changed === null )
+        {
+            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
 
         $this->tellManagers( $request , MediaClosedChange::CHANGED , $changed , $managers ) ;

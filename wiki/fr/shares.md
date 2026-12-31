@@ -38,6 +38,24 @@ Un objet est partagé une seule fois avec un même destinataire. Un second parta
 
 **Personne ne donne plus que ce qu'il a.** Une personne qui a reçu `contribute` ne peut pas donner `manage` : la réponse est `403`, `tooMuch`.
 
+### Le dernier gestionnaire d'un dossier fermé
+
+Un [dossier fermé](folders.md#les-dossiers-fermés) garde toujours une personne qui le gère. Retirer le dernier partage `manage`, réduire son rôle ou lui donner une date de fin est refusé : `409`, `lastManager`.
+
+Exemple : Léa et Paul gèrent « Contrats », et chacun retire son propre partage au même moment. Le premier retrait est fait ; le second est refusé, et le dossier garde un gestionnaire.
+
+Pour que la règle tienne dans ce cas, `MediaShares` reçoit une transaction, qui réserve la collection des partages :
+
+```php
+$shares = new MediaShares
+(
+    $edges , $ends , $collections , $memberships ,
+    atomic : fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias_shares' ] )
+) ;
+```
+
+Sans elle, les deux retraits peuvent passer, et plus personne ne gère le dossier.
+
 ## Les routes
 
 | Route | Effet |

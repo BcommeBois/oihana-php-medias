@@ -674,67 +674,23 @@ class MediasController extends DocumentsController
             $fields = [ ...$fields , ...$this->publication( $request , $media , $published ) ] ;
         }
 
-        $folder = $fields[ Schema::IS_PART_OF ] ?? null ;
-
-        if ( $filed )
-        {
-            $capable = $manages || $this->granted( $request , mediaManageCapability( $catalogue ) ) || $this->granted( $request , mediaUploadCapability( $catalogue ) ) ;
-            $denial  = $folder === null && $capable ? null : $this->folderDenial( $request , $this->tree() , $folder , $capable ) ;
-
-            if ( $denial !== null )
-            {
-                $foreign = $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ;
-
-                return $this->fail
-                (
-                    $request ,
-                    $response ,
-                    $denial ,
-                    $foreign ? self::FOREIGN_PLACE : 'Filing the media there is not allowed.' ,
-                    [ Output::REASON => $foreign ? MediaRefusal::FOREIGN_FOLDER : MediaRefusal::PLACE ]
-                ) ;
-            }
-        }
-
-        if ( !$this->inFolderOf( $fields , $catalogue ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PLACE , [ Output::REASON => MediaRefusal::FOREIGN_FOLDER ] ) ;
-        }
-
-        $closedIn = $filed && $folder !== null ? $this->tree()->closedInOf( $folder ) : null ;
-
-        $ancestors = $this->pathOf( $fields ) ;
-
-        if ( array_key_exists( Schema::IS_PART_OF , $fields ) )
-        {
-            $fields[ MediaProp::ANCESTORS ] = $ancestors ;
-        }
-
-        if ( $filed && $closedIn !== ( $media->{ MediaProp::CLOSED_IN } ?? null ) )
-        {
-            $fields[ MediaProp::CLOSED_IN ] = $closedIn ;
-        }
-
-        $key    = $this->keyOf( $args ) ;
-        $fields = [ ...$fields , ...$accounts , ...$facts->values ] ;
-
+        $placed      = array_key_exists( Schema::IS_PART_OF , $fields ) ;
+        $key         = $this->keyOf( $args ) ;
         $unpublished = $published === false && ( $media->{ Schema::DATE_PUBLISHED } ?? null ) !== null ;
-        $hidden      = $closedIn !== null && ( $media->{ MediaProp::CLOSED_IN } ?? null ) === null ;
-        $refusal     = $unpublished || $hidden ? $this->useRefusal( $request , $key ) : null ;
+        $others      = [ ...$accounts , ...$facts->values ] ;
 
-        if ( $refusal !== null )
-        {
-            return $this->fail( $request , $response , self::REJECTION_STATUS[ $refusal->reason ] , $refusal->getMessage() , [ Output::REASON => $refusal->reason , ...$refusal->details ] ) ;
-        }
+        // Its folder checked and written together : it neither moves, closes nor goes in between.
 
-        if ( $fields !== [] )
-        {
-            $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
-        }
+        $written = $placed
+                 ? $this->tree()->atomic( function() use ( $args , &$failure , $fields , $others , $request , $response , $unpublished ) :bool
+                   {
+                       return $this->fileIn( $request , $response , $args , $fields , $others , $unpublished , $failure ) ;
+                   })
+                 : $this->write( $request , $response , $key , [ ...$fields , ...$others ] , $unpublished , $failure ) ;
 
-        if ( $filed && $folder !== null )
+        if ( $written !== true )
         {
-            $this->tree()->settle( MediaShareObject::MEDIA , $key , $folder , $ancestors , $closedIn ) ;
+            return $failure ;
         }
 
         return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;
@@ -994,6 +950,101 @@ class MediasController extends DocumentsController
     }
 
     /**
+     * Files a media in a folder, with what else changes of it : the work of the transaction of {@see patch()}. The media is
+     * read again there : it may have moved since.
+     *
+     * @param Request|null $request The request.
+     * @param Response|null $response The response.
+     * @param array<string,mixed> $args The arguments of the route : `id`, the key of the media.
+     * @param array<mixed> $fields The properties changed, its folder among them ; null files it at the root.
+     * @param array<mixed> $others The accounts and the facts changed.
+     * @param bool $unpublished Whether the change ends its publication.
+     * @param mixed $failure Set to the answer of a refusal.
+     *
+     * @return bool False when it is refused : nothing is written.
+     *
+     * @throws ArangoException
+     * @throws BindException If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException When a capability cannot be checked.
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
+     */
+    private function fileIn( ?Request $request , ?Response $response , array $args , array $fields , array $others , bool $unpublished , mixed &$failure ) :bool
+    {
+        $media = $this->managed( $request , $args , false , $denial , static fn( MediaAccess $access ) :bool => $access->updates() , $access ) ;
+
+        if ( $media === null )
+        {
+            $failure = $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+            return false ;
+        }
+
+        $catalogue = self::text( $media , MediaProp::CATALOGUE ) ;
+        $folder    = $fields[ Schema::IS_PART_OF ] ?? null ;
+        $folder    = is_string( $folder ) ? $folder : null ;
+        $filed     = $folder !== self::text( $media , Schema::IS_PART_OF ) ;
+
+        if ( $filed )
+        {
+            $capable = $access?->manages === true || $this->granted( $request , mediaManageCapability( $catalogue ) ) || $this->granted( $request , mediaUploadCapability( $catalogue ) ) ;
+            $denial  = match ( true )
+            {
+                $access?->leaves() !== true  => HttpStatusCode::FORBIDDEN ,
+                $folder === null && $capable => null ,
+                default                      => $this->folderDenial( $request , $this->tree() , $folder , $capable ) ,
+            } ;
+
+            if ( $denial !== null )
+            {
+                $foreign = $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ;
+
+                $failure = $this->fail
+                (
+                    $request ,
+                    $response ,
+                    $denial ,
+                    $foreign ? self::FOREIGN_PLACE : 'Filing the media there is not allowed.' ,
+                    [ Output::REASON => $foreign ? MediaRefusal::FOREIGN_FOLDER : MediaRefusal::PLACE ]
+                ) ;
+                return false ;
+            }
+        }
+
+        if ( !$this->tree()->belongsTo( $folder , $catalogue ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PLACE , [ Output::REASON => MediaRefusal::FOREIGN_FOLDER ] ) ;
+            return false ;
+        }
+
+        $key       = $this->keyOf( $args ) ;
+        $from      = $media->{ MediaProp::CLOSED_IN } ?? null ;
+        $closedIn  = $this->tree()->closedInOf( $folder ) ;
+        $ancestors = $this->tree()->ancestorsOf( $folder ) ;
+
+        $fields[ MediaProp::ANCESTORS ] = $ancestors ;
+
+        if ( $closedIn !== $from )
+        {
+            $fields[ MediaProp::CLOSED_IN ] = $closedIn ;
+        }
+
+        $hidden = $closedIn !== null && $from === null ;
+
+        if ( !$this->write( $request , $response , $key , [ ...$fields , ...$others ] , $unpublished || $hidden , $failure ) )
+        {
+            return false ;
+        }
+
+        // Nothing to correct in a transaction ; without one, the folder may have changed.
+
+        $this->tree()->settle( MediaShareObject::MEDIA , $key , $folder , $ancestors , $closedIn ) ;
+
+        return true ;
+    }
+
+    /**
      * Whether a request searches what cannot be read ({@see isSearch()}). A list in place of a text is left to the parent,
      * which answers `400` as for any parameter.
      *
@@ -1191,5 +1242,37 @@ class MediasController extends DocumentsController
         $this->cutAncestors( $request , $result ) ;
         mediaInCatalogue( $this->catalogues , $result ) ;
         $this->addCan( $request , $result , MediaShareObject::MEDIA ) ;
+    }
+
+    /**
+     * Writes the change of a media, unless the resources that use it would no longer show it, and the caller does not confirm it.
+     *
+     * @param Request|null $request The request.
+     * @param Response|null $response The response.
+     * @param string $key The key of the media.
+     * @param array<mixed> $fields The fields written ; none writes nothing.
+     * @param bool $hides Whether the resources that use it would no longer show it.
+     * @param mixed $failure Set to the answer of a refusal.
+     *
+     * @return bool False when it is refused : nothing is written.
+     *
+     * @throws BindException If a bind variable is already bound to another value.
+     */
+    private function write( ?Request $request , ?Response $response , string $key , array $fields , bool $hides , mixed &$failure ) :bool
+    {
+        $refusal = $hides ? $this->useRefusal( $request , $key ) : null ;
+
+        if ( $refusal !== null )
+        {
+            $failure = $this->fail( $request , $response , self::REJECTION_STATUS[ $refusal->reason ] , $refusal->getMessage() , [ Output::REASON => $refusal->reason , ...$refusal->details ] ) ;
+            return false ;
+        }
+
+        if ( $fields !== [] )
+        {
+            $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
+        }
+
+        return true ;
     }
 }

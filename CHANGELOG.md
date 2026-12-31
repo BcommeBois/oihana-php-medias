@@ -119,6 +119,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-31 — Two people who change the folders at the same moment no longer break their rules. A rule was checked first, the folder
+  written after : two folders each moved into the other were in no list any more, a place could hold two folders of the same name, and
+  a media could be filed in a folder just removed.
+  - The check and the writing are in the transaction given to `MediaFolders`, for a folder made, renamed, moved or removed, for a
+    media filed, moved to another catalogue or taken out of the trash, and for the folders an import makes. The second one receives
+    the usual answer : `foreignFolder`, `nameTaken` or `notEmpty`. Without a transaction, nothing changes.
+  - `MediaFolders::assertAtomic()` refuses to close or to open a folder without a transaction, with the same `LogicException`.
+- 2026-12-31 — A closed folder no longer loses its last two managers at once. Each one who left still saw the other, and nobody could
+  open the folder any more : the second one now receives `409` with `lastManager`.
+  - **`MediaShares` takes a transaction as its last parameter, `atomic`**, which holds the collection of the shares. Without it,
+    nothing changes.
+  - `MediaShares::atomic()` runs a work in it. `MediaSharesController` uses it to change a share and to remove one ; the mails leave
+    after.
 - 2026-12-31 — A file sent while its folder moves receives the new path of the folder. It kept the former one : whoever read the
   former place could still read the file, and whoever read the new one could not. One sent while its folder is removed no longer
   stays in a folder that is not there.

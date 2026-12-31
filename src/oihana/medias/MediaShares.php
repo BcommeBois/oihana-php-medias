@@ -95,7 +95,9 @@ final readonly class MediaShares
      * - `$clock` : returns the current date, as `now()` writes it ; `now()` when null ;
      * - `$internalExpires` : the most days a share lasts, and its default ; null for no end ;
      * - `$expiredRetention` : the days an ended share is kept before the purge ;
-     * - `$catalogues` : the catalogues, to name the catalogue of a share ({@see present()}) ; null serves its key only.
+     * - `$catalogues` : the catalogues, to name the catalogue of a share ({@see present()}) ; null serves its key only ;
+     * - `$atomic` : runs a work in one transaction, all or none, and returns what the work returns ({@see atomic()}). It holds
+     *   the shares for itself (`exclusive`), as the one of the folders does ({@see MediaFolders}) ; null has none.
      *
      * @param CountModel&DeleteModel&GetModel&InsertModel&ListModel&UpdateModel $shares           The edges of the shares.
      * @param array<string, GetModel>                                            $ends             The model of each end.
@@ -105,6 +107,7 @@ final readonly class MediaShares
      * @param int|null                                                           $internalExpires  The longest a share lasts.
      * @param int                                                                $expiredRetention The days an ended share is kept.
      * @param MediaCatalogues|null                                               $catalogues       The catalogues.
+     * @param (Closure(Closure():mixed):mixed)|null                              $atomic           The transaction.
      *
      * @throws InvalidArgumentException When a type of end has no model or no collection.
      */
@@ -117,7 +120,8 @@ final readonly class MediaShares
         private ?Closure                                                          $clock            = null ,
         private ?int                                                              $internalExpires  = null ,
         private int                                                               $expiredRetention = 30 ,
-        private ?MediaCatalogues                                                  $catalogues       = null
+        private ?MediaCatalogues                                                  $catalogues       = null ,
+        private ?Closure                                                          $atomic           = null
     )
     {
         foreach ( self::TYPES as $type )
@@ -386,6 +390,30 @@ final readonly class MediaShares
         {
             throw self::refuse( MediaShareRefusal::LAST_MANAGER , 'A closed folder keeps someone who manages it, without an end : share it with another one first.' ) ;
         }
+    }
+
+    /**
+     * Runs a work in one transaction, all or none ; as it is when the shares have none ({@see __construct()}).
+     *
+     * A closed folder keeps someone who manages it only when {@see assertManaged()} and the writing are in the same work : else
+     * two managers who leave at the same moment each see the other one. It is never called in a work of the folders
+     * ({@see MediaFolders::atomic()}) : the second transaction would wait for the first, without end.
+     *
+     * ```php
+     * $shares->atomic( function() use ( $shares , $key ) :void
+     * {
+     *     $shares->assertManaged( $shares->get( $key ) ) ;
+     *     $shares->remove( [ $key ] ) ;
+     * }) ;
+     * ```
+     *
+     * @param Closure():mixed $work The work.
+     *
+     * @return mixed What the work returns.
+     */
+    public function atomic( Closure $work ) :mixed
+    {
+        return $this->atomic === null ? $work() : ( $this->atomic )( $work ) ;
     }
 
     /**

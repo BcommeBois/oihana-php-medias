@@ -38,6 +38,24 @@ An object is shared only once with the same recipient. A second share is refused
 
 **Nobody gives more than they have.** A person who received `contribute` cannot give `manage` : the answer is `403`, `tooMuch`.
 
+### The last manager of a closed folder
+
+A [closed folder](folders.md#the-closed-folders) always keeps someone who manages it. Removing the last `manage` share, lowering its role or giving it an end date is refused : `409`, `lastManager`.
+
+Example : Lea and Paul manage “Contracts”, and each removes their own share at the same moment. The first removal is made ; the second is refused, and the folder keeps a manager.
+
+For the rule to hold in this case, `MediaShares` receives a transaction, which reserves the collection of the shares :
+
+```php
+$shares = new MediaShares
+(
+    $edges , $ends , $collections , $memberships ,
+    atomic : fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias_shares' ] )
+) ;
+```
+
+Without it, both removals may pass, and nobody manages the folder any more.
+
 ## The routes
 
 | Route | Effect |

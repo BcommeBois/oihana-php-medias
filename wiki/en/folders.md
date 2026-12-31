@@ -22,6 +22,20 @@ The rules of the tree :
 | A folder placed in itself, or in one of its descendants | `422` |
 | The removal of a folder that still holds a folder or a media | `409` : empty it first |
 
+### Two people at the same moment
+
+These rules also hold when two people act at the same moment. The library checks the rule and writes the record in one transaction : the second person waits for the first, then receives the answer that suits the tree as it now is.
+
+Example : Lea places “Photos” in “Posters” while Paul places “Posters” in “Photos”. The first move is made ; the second is refused, with `foreignFolder` in `reason`.
+
+| What two people do at the same time | What the second one receives |
+|---|---|
+| They make a folder of the same name in the same place | `409`, `nameTaken` |
+| One removes a folder, the other files a media or makes a folder in it | `409`, `notEmpty`, for who removes ; `422`, `foreignFolder`, for who files or makes |
+| One removes a folder, the other takes a media of this folder out of the trash | `409`, `notEmpty`, for who removes ; otherwise the media comes back to the root |
+
+For this, `MediaFolders` receives a transaction (see the settings below). Without it, the rules are checked just before writing, and two simultaneous actions may still both pass.
+
 ### A folder that changes during an upload
 
 A large file takes time to enter : the antivirus reads it, its picture is prepared. Meanwhile, someone else may move or remove the folder.
@@ -39,7 +53,7 @@ When the folder is removed, a file received through a [deposit link](links.md#th
 The project has three things to set :
 
 - `MediasController`, `MediaAttachmentsController`, `MediaImporter` and `MediaDepositExaminer` receive a `MediaPurger`. Without it, the media stays in a folder that no longer exists.
-- `MediaFolders` receives a transaction. The removal checks there that the folder is empty and removes it at once.
+- `MediaFolders` receives a transaction. The rules of the tree are checked there, and the record is written, in one go.
 - This transaction declares the collections of the folders, of the media, of the shares and of the share links : removing a folder also removes its shares and its links.
 
 To list a folder :

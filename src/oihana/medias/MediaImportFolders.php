@@ -6,7 +6,9 @@ use LogicException ;
 
 use oihana\enums\Char ;
 use oihana\medias\enums\MediaProp ;
+use oihana\medias\enums\MediaRefusal ;
 use oihana\medias\enums\MediaShareObject ;
+use oihana\medias\exceptions\MediaRejectedException ;
 
 use org\schema\constants\Schema ;
 
@@ -65,6 +67,8 @@ final class MediaImportFolders
      *
      * @return string|false|null Its key ; null for the root, and for a folder that is only counted ; false when it lies in a
      *                           closed folder, or is one.
+     *
+     * @throws MediaRejectedException When the folder that holds it was removed since the import found it.
      */
     public function place( array $path , ?string $description = null , ?string $color = null ) :string|false|null
     {
@@ -115,7 +119,8 @@ final class MediaImportFolders
      *
      * @param non-empty-list<string> $path
      *
-     * @throws LogicException When the folder made cannot be read.
+     * @throws LogicException         When the folder made cannot be read.
+     * @throws MediaRejectedException When its parent was removed since the import found it.
      */
     private function find( array $path , ?string $description , ?string $color ) :string|false|null
     {
@@ -128,20 +133,46 @@ final class MediaImportFolders
             return false ;
         }
 
-        $key = $above !== [] && $parent === null ? null : $this->tree->childOf( $this->catalogue , $parent , $name ) ;
+        // Looked for and made together : two imports never make it twice.
 
-        if ( $key !== null )
+        $work = function() use ( $above , $color , $description , $name , $parent ) :string|false|null
         {
-            return $this->tree->closedInOf( $key ) === null ? $key : false ;
-        }
+            $key = $above !== [] && $parent === null ? null : $this->tree->childOf( $this->catalogue , $parent , $name ) ;
 
-        $this->made++ ;
+            if ( $key !== null )
+            {
+                return $this->tree->closedInOf( $key ) === null ? $key : false ;
+            }
 
-        if ( !$this->apply )
-        {
-            return null ;
-        }
+            if ( $parent !== null && !$this->tree->belongsTo( $parent , $this->catalogue ) )
+            {
+                throw new MediaRejectedException( MediaRefusal::FOREIGN_FOLDER , $this->catalogue , 'Its folder was removed meanwhile.' ) ;
+            }
 
+            $this->made++ ;
+
+            return $this->apply ? $this->make( $name , $parent , $description , $color ) : null ;
+        } ;
+
+        $place = $this->apply ? $this->tree->atomic( $work ) : $work() ;
+
+        return is_string( $place ) || $place === false ? $place : null ;
+    }
+
+    /**
+     * Makes a folder in its parent.
+     *
+     * @param string      $name        Its name.
+     * @param string|null $parent      The key of its parent ; null for the root.
+     * @param string|null $description Its description.
+     * @param string|null $color       Its color.
+     *
+     * @return string Its key.
+     *
+     * @throws LogicException When the folder made cannot be read.
+     */
+    private function make( string $name , ?string $parent , ?string $description , ?string $color ) :string
+    {
         $folder = $this->tree->make
         (
             [

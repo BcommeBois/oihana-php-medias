@@ -187,7 +187,25 @@ final class MediaFolders
     }
 
     /**
+     * Refuses to go on without a transaction : a folder is not closed, nor opened, in several times.
+     *
+     * @return void
+     *
+     * @throws LogicException When the tree has no transaction ({@see __construct()}).
+     */
+    public function assertAtomic() :void
+    {
+        if ( $this->atomic === null )
+        {
+            throw new LogicException( 'The tree of the folders needs a transaction to close a folder or to open it.' ) ;
+        }
+    }
+
+    /**
      * Runs a work in one transaction, all or none ; as it is when the tree has none ({@see __construct()}).
+     *
+     * What the work reads does not change until it ends : a rule checked there still holds when the work writes. It never calls
+     * this method again : the second transaction would wait for the first, without end.
      *
      * @param Closure():mixed $work     The work.
      * @param bool            $required Whether the work is refused without a transaction.
@@ -198,12 +216,12 @@ final class MediaFolders
      */
     public function atomic( Closure $work , bool $required = false ) :mixed
     {
-        if ( $this->atomic === null )
+        if ( $required )
         {
-            return $required ? throw new LogicException( 'The tree of the folders needs a transaction to close a folder or to open it.' ) : $work() ;
+            $this->assertAtomic() ;
         }
 
-        return ( $this->atomic )( $work ) ;
+        return $this->atomic === null ? $work() : ( $this->atomic )( $work ) ;
     }
 
     /**
@@ -445,7 +463,8 @@ final class MediaFolders
 
     /**
      * Writes a new folder, with its path and the closed folder it lies in ({@see settle()}). Nothing is checked : the caller
-     * knows that the parent is of the catalogue ({@see belongsTo()}), and that the name is free ({@see nameTaken()}).
+     * knows that the parent is of the catalogue ({@see belongsTo()}), and that the name is free ({@see nameTaken()}) — which
+     * holds only in the transaction that makes the folder ({@see atomic()}).
      *
      * ```php
      * $folders->make( [ 'name' => 'Photos' , 'catalogue' => 'products' ] , $works , $account ) ;

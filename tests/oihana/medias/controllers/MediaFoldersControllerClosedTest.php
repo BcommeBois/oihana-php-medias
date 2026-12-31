@@ -105,6 +105,11 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
     private array $mails = [] ;
 
     /**
+     * What another person changes just before the next transaction of the shares ; null for nothing.
+     */
+    private ?Closure $meanwhile = null ;
+
+    /**
      * The properties of the shops, once a test links a media.
      */
     private ?MediaProperties $properties = null ;
@@ -147,8 +152,31 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
             ] ,
             [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
             new MediaShareEndsModel() ,
-            static fn() :string => gmdate( 'Y-m-d\TH:i:s.000\Z' )
+            static fn() :string => gmdate( 'Y-m-d\TH:i:s.000\Z' ) ,
+            atomic : fn( Closure $work ) :mixed => $this->together( $work )
         ) ;
+    }
+
+    /**
+     * Runs a work of the shares in one transaction, once another person has changed them ({@see self::$meanwhile}).
+     */
+    private function together( Closure $work ) :mixed
+    {
+        $mails     = count( $this->mails ) ;
+        $meanwhile = $this->meanwhile ;
+
+        $this->meanwhile = null ;
+
+        if ( $meanwhile !== null )
+        {
+            $meanwhile() ;
+        }
+
+        $result = $work() ;
+
+        $this->assertCount( $mails , $this->mails , 'no mail leaves before the transaction ends' ) ;
+
+        return $result ;
     }
 
     /**
@@ -420,7 +448,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->assertSame( 422 , $this->ask( 'patch' , '101' , [ 'closed' => null ] )->getStatusCode() ) ;
         $this->assertSame( 422 , $this->ask( 'patch' , '101' , [ 'closed' => true , 'isPartOf' => null ] )->getStatusCode() , 'not moved by the same body' ) ;
         $this->assertNull( $this->field( '101' , 'closed' ) ) ;
-        $this->assertSame( 0 , $this->transactions ) ;
+        $this->assertCount( 1 , $this->edges->edges , 'nothing is written' ) ;
     }
 
     public function testAFolderIsMadeClosed() :void
@@ -722,6 +750,40 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'manage' ] ) ;
 
         $this->assertSame( 204 , $this->askShares( 'delete' , null , $last )->getStatusCode() ) ;
+    }
+
+    public function testTwoWhoManageAClosedFolderNeverLeaveItAtOnce() :void
+    {
+        $this->close( '101' ) ;
+
+        $mine = (string) array_key_first( $this->edges->edges ) ;
+
+        foreach ( [ [ 'delete' , null ] , [ 'patch' , [ 'role' => 'view' ] ] ] as [ $method , $body ] )
+        {
+            $hers = $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'manage' ] ) ;
+
+            $this->meanwhile = function() use ( $hers ) :void { unset( $this->edges->edges[ $hers ] ) ; } ;
+
+            $response = $this->askShares( $method , null , $mine , $body ) ;
+
+            $this->assertSame( 409 , $response->getStatusCode() ) ;
+            $this->assertSame( 'lastManager' , self::json( $response )[ 'reason' ] ?? null ) ;
+            $this->assertSame( 'manage' , $this->edges->edges[ $mine ][ 'role' ] ?? null ) ;
+        }
+    }
+
+    public function testAShareRemovedMeanwhileIsNotFound() :void
+    {
+        $this->close( '101' ) ;
+
+        foreach ( [ [ 'delete' , null ] , [ 'patch' , [ 'role' => 'view' ] ] ] as [ $method , $body ] )
+        {
+            $his = $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'contribute' ] ) ;
+
+            $this->meanwhile = function() use ( $his ) :void { unset( $this->edges->edges[ $his ] ) ; } ;
+
+            $this->assertSame( 404 , $this->askShares( $method , null , $his , $body )->getStatusCode() ) ;
+        }
     }
 
     // ------------------------------------------------------------------ the share links

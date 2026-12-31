@@ -394,6 +394,68 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertSame( 204 , $this->ask( 'delete' , self::MANAGER , null , '103' )->getStatusCode() ) ;
     }
 
+    // ------------------------------------------------------------------ two people at once
+
+    /**
+     * Runs a work in one transaction, once another person has changed the tree ; a transaction in a transaction fails.
+     */
+    private function after( Closure $change ) :void
+    {
+        $running = false ;
+
+        $this->atomic = static function( Closure $work ) use ( $change , &$running ) :mixed
+        {
+            self::assertFalse( $running , 'never a transaction in a transaction' ) ;
+
+            $running = true ;
+
+            $change() ;
+
+            $result  = $work() ;
+            $running = false ;
+
+            return $result ;
+        } ;
+    }
+
+    public function testTwoFoldersMovedOneIntoTheOtherAtOnceAreNeverLost() :void
+    {
+        $this->after( fn() :mixed => $this->folders->update( [ Arango::VALUE => '100' , Arango::DOC => [ Schema::IS_PART_OF => '103' , MediaProp::ANCESTORS => [ '103' ] ] ] ) ) ;
+
+        $this->assertRefused( 422 , 'foreignFolder' , $this->ask( 'patch' , self::MANAGER , [ Schema::IS_PART_OF => '100' ] , '103' ) ) ;
+        $this->assertNull( $this->folder( '103' )[ Schema::IS_PART_OF ] ?? null , 'it stays at the root, with the other in it' ) ;
+    }
+
+    public function testANameTakenMeanwhileIsRefused() :void
+    {
+        $this->after( fn() :string => $this->folders->add( 'Larch' , 'posters' ) ) ;
+
+        $this->assertRefused( 409 , 'nameTaken' , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' ] ) , 'made' ) ;
+        $this->assertCount( 6 , $this->folders->folders ) ;
+
+        $this->after( fn() :string => $this->folders->add( 'Birch' , 'posters' ) ) ;
+
+        $this->assertRefused( 409 , 'nameTaken' , $this->ask( 'patch' , self::MANAGER , [ 'name' => 'Birch' ] , '103' ) , 'renamed' ) ;
+        $this->assertSame( 'Fences' , $this->folder( '103' )[ Schema::NAME ] ?? null ) ;
+    }
+
+    public function testNoFolderIsMadeNorMovedInAFolderRemovedMeanwhile() :void
+    {
+        $this->after( fn() :?object => $this->folders->delete( [ Arango::VALUE => '102' ] ) ) ;
+
+        $this->assertRefused( 422 , 'foreignFolder' , $this->ask( 'post'  , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' , Schema::IS_PART_OF => '102' ] ) ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $this->ask( 'patch' , self::MANAGER , [ Schema::IS_PART_OF => '102' ] , '103' ) ) ;
+        $this->assertCount( 4 , $this->folders->folders ) ;
+    }
+
+    public function testAFolderRemovedMeanwhileIsNotFound() :void
+    {
+        $this->after( fn() :?object => $this->folders->delete( [ Arango::VALUE => '103' ] ) ) ;
+
+        $this->assertSame( 404 , $this->ask( 'patch'  , self::MANAGER , [ 'name' => 'Birch' ] , '103' )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->ask( 'delete' , self::MANAGER , null , '103' )->getStatusCode() ) ;
+    }
+
     // ------------------------------------------------------------------ the shares
 
     /**

@@ -177,7 +177,14 @@ final readonly class MediaImporter
 
         foreach ( $archive->folders as $folder )
         {
-            $folders->place( $folder[ MediaManifest::PATH ] , $folder[ Schema::DESCRIPTION ] , $folder[ MediaProp::COLOR ] ) ;
+            try
+            {
+                $folders->place( $folder[ MediaManifest::PATH ] , $folder[ Schema::DESCRIPTION ] , $folder[ MediaProp::COLOR ] ) ;
+            }
+            catch ( MediaRejectedException )
+            {
+                // Nothing is made in a folder removed meanwhile : the media that go there are refused, one by one.
+            }
         }
 
         $directory = makePrivateTemporaryDirectory( self::TEMPORARY_PREFIX . bin2hex( random_bytes( 8 ) ) ) ;

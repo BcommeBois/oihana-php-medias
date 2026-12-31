@@ -835,4 +835,23 @@ final class MediaSharesTest extends TestCase
 
         $this->assertCount( 4 , $this->edges->edges ) ;
     }
+
+    public function testAWorkRunsInTheTransactionGivenOrAsItIsWithoutOne() :void
+    {
+        $ran    = 0 ;
+        $atomic = static function( Closure $work ) use ( &$ran ) :mixed { $ran++ ; return $work() ; } ;
+        $shares = new MediaShares
+        (
+            $this->edges ,
+            [ 'folder' => $this->folders , 'media' => $this->medias , 'user' => $this->users , 'role' => $this->roles ] ,
+            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+            $this->roles ,
+            atomic : $atomic
+        ) ;
+
+        $this->assertSame( 'done' , $shares->atomic( static fn() :string => 'done' ) ) ;
+        $this->assertSame( 1 , $ran ) ;
+        $this->assertSame( 'done' , $this->shares()->atomic( static fn() :string => 'done' ) , 'without one' ) ;
+        $this->assertSame( 1 , $ran ) ;
+    }
 }

@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias ;
 
+use Closure ;
 use DI\Container ;
 
 use GuzzleHttp\Client ;
@@ -92,6 +93,11 @@ final class MediaImporterTest extends TestCase
      */
     private array $rules = [] ;
 
+    /**
+     * What runs a work in one transaction ; null for none.
+     */
+    private ?Closure $atomic = null ;
+
     private string $directory ;
 
     private MediaFoldersModel $folders ;
@@ -179,7 +185,7 @@ final class MediaImporterTest extends TestCase
         (
             catalogues    : $catalogues ,
             medias        : $medias ?? $this->medias ,
-            folders       : new MediaFolders( $this->folders , $this->medias ) ,
+            folders       : new MediaFolders( $this->folders , $this->medias , $this->atomic ) ,
             storages      : $storages ,
             recorder      : new MediaRecorder( $catalogues , $storages , $records ?? $this->medias , fn() :string => $this->clock() , thumbnailer : $thumbnailer , examiner : $examiner ) ,
             subtitler     : new MediaSubtitler( $storages , examiner : $examiner ) ,
@@ -709,6 +715,56 @@ final class MediaImporterTest extends TestCase
         $this->assertSame( 1 , $done->medias ) ;
         $this->assertSame( [ 'Two' ] , array_column( $this->medias->records , 'name' ) ) ;
         $this->assertSame( [ hash( 'sha256' , 'two' ) ] , iterator_to_array( $this->storage->keys() , false ) , 'its file does not stay' ) ;
+    }
+
+    public function testAFolderMadeMeanwhileIsUsedAndNotMadeTwice() :void
+    {
+        $this->atomic = function( Closure $work ) :mixed
+        {
+            if ( $this->folders->folders === [] )
+            {
+                $this->folders->add( 'Shows' , 'posters' ) ;
+            }
+
+            return $work() ;
+        } ;
+
+        $file = self::archive( $this->directory . '/posters.zip' , [ 'medias' => [ self::told( 'one' , 'One' , [ 'folder' => [ 'Shows' ] ] ) ] ] , [ 'one' ] ) ;
+        $done = $this->importer()->import( $file , apply : true ) ;
+
+        $this->assertSame( [ 1 , 0 ] , [ $done->medias , $done->folders ] ) ;
+        $this->assertCount( 1 , $this->folders->folders ) ;
+    }
+
+    public function testNoFolderIsMadeInAFolderRemovedMeanwhile() :void
+    {
+        $ran = 0 ;
+
+        $this->atomic = function( Closure $work ) use ( &$ran ) :mixed
+        {
+            if ( ++$ran === 2 )
+            {
+                $this->folders->folders = [] ;
+            }
+
+            return $work() ;
+        } ;
+
+        $file = self::archive
+        (
+            $this->directory . '/posters.zip' ,
+            [
+                'folders' => [ [ 'path' => [ 'Shows' , 'Summer' ] ] ] ,
+                'medias'  => [ self::told( 'one' , 'One' , [ 'folder' => [ 'Shows' , 'Summer' ] ] ) , self::told( 'two' , 'Two' ) ] ,
+            ] ,
+            [ 'one' , 'two' ]
+        ) ;
+
+        $done = $this->importer()->import( $file , apply : true ) ;
+
+        $this->assertSame( [ 'One' => 'foreignFolder' ] , self::reasons( $done->refused ) ) ;
+        $this->assertSame( [ 'Two' ] , array_column( $this->medias->records , 'name' ) , 'the import goes on' ) ;
+        $this->assertSame( [] , $this->folders->folders ) ;
     }
 
     public function testAFileWhoseFolderMovesWhileItEntersHasItsNewPath() :void

@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias ;
 
+use Closure ;
 use InvalidArgumentException ;
 
 use oihana\files\enums\ImageMimeType ;
@@ -212,6 +213,47 @@ final class MediaMoverTest extends TestCase
 
         $this->assertSame( $folder , $this->model->records[ '100042' ][ Schema::IS_PART_OF ] ) ;
         $this->assertSame( [ $folder ] , $this->model->records[ '100042' ][ MediaProp::ANCESTORS ] , 'its path : a folder at the root' ) ;
+    }
+
+    public function testTheFolderOfTheTargetIsLookedIntoAgainWhenTheMediaIsWritten() :void
+    {
+        $folder = $this->folders->add( 'Facades' , 'library' ) ;
+        $mover  = fn( Closure $meanwhile ) :MediaMover => new MediaMover
+        (
+            $this->catalogues ,
+            $this->model ,
+            new MediaFolders( $this->folders , null , static function( Closure $work ) use ( $meanwhile ) :mixed { $meanwhile() ; return $work() ; } ) ,
+            new MediaAttacher( $this->links , $this->createStub( GetModel::class ) , $this->properties , 'medias' ) ,
+            $this->properties
+        ) ;
+
+        $this->link( 'photos' ) ;
+
+        try
+        {
+            $mover( fn() :mixed => $this->folders->update( [ 'value' => $folder , 'doc' => [ MediaProp::CLOSED => true , MediaProp::CLOSED_IN => $folder ] ] ) )->move( '100042' , 'library' , $folder ) ;
+
+            $this->fail( 'A media used is hidden without a word.' ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            $this->assertSame( MediaRejection::USED , $rejection->reason , 'closed meanwhile' ) ;
+        }
+
+        $this->folders->update( [ 'value' => $folder , 'doc' => [ MediaProp::CLOSED => null , MediaProp::CLOSED_IN => null ] ] ) ;
+
+        try
+        {
+            $mover( fn() :?object => $this->folders->delete( [ 'value' => $folder ] ) )->move( '100042' , 'library' , $folder ) ;
+
+            $this->fail( 'The media goes to a folder that is gone.' ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            $this->assertStringContainsString( 'must be a folder of the catalogue' , $exception->getMessage() ) ;
+        }
+
+        $this->assertSame( 'chantiers' , $this->model->records[ '100042' ][ MediaProp::CATALOGUE ] , 'it stays where it was' ) ;
     }
 
     public function testATargetThatDropsADataOfThePhotoClearsItButNeverTheTextsOfAPerson() :void

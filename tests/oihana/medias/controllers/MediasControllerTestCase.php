@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias\controllers ;
 
+use Closure ;
 use Imagick ;
 use ImagickPixel ;
 use ReflectionClass ;
@@ -53,6 +54,11 @@ abstract class MediasControllerTestCase extends TestCase
 {
     use MediaAccountsStubTrait ,
         MediaRefusalAssertionTrait ;
+
+    /**
+     * What runs a work in one transaction ; null for none.
+     */
+    protected ?Closure $atomic = null ;
 
     /**
      * The catalogues.
@@ -142,7 +148,7 @@ abstract class MediasControllerTestCase extends TestCase
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
         $reflection->getProperty( 'embedRecorder'      )->setValue( $controller , $this->embedRecorder ) ;
-        $reflection->getProperty( 'folders'            )->setValue( $controller , new MediaFolders( $this->folderRecords , $this->records ) ) ;
+        $reflection->getProperty( 'folders'            )->setValue( $controller , new MediaFolders( $this->folderRecords , $this->records , $this->atomic ) ) ;
         $reflection->getProperty( 'model'              )->setValue( $controller , $this->model() ) ;
         $reflection->getProperty( 'purger'             )->setValue( $controller , $this->purger() ) ;
         $reflection->getProperty( 'recorder'           )->setValue( $controller , $this->recorder() ) ;

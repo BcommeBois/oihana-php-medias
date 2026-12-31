@@ -2,6 +2,8 @@
 
 namespace tests\oihana\medias\controllers ;
 
+use Closure ;
+
 use oihana\arango\enums\Arango ;
 use oihana\files\storage\DiskStorage ;
 use oihana\medias\controllers\MediasController ;
@@ -191,5 +193,96 @@ final class MediasControllerFolderTest extends MediasControllerTestCase
         $this->assertSame( 200 , $this->ask( 'restore' , $key )->getStatusCode() ) ;
         $this->assertNull( $this->records->find( $key )[ Schema::IS_PART_OF ] ?? null ) ;
         $this->assertSame( [] , $this->records->find( $key )[ MediaProp::ANCESTORS ] ?? null ) ;
+    }
+
+    /**
+     * Runs a work in one transaction, once another person has changed the tree ; a transaction in a transaction fails.
+     */
+    private function after( Closure $change ) :void
+    {
+        $running = false ;
+
+        $this->atomic = static function( Closure $work ) use ( $change , &$running ) :mixed
+        {
+            self::assertFalse( $running , 'never a transaction in a transaction' ) ;
+
+            $running = true ;
+
+            $change() ;
+
+            $result  = $work() ;
+            $running = false ;
+
+            return $result ;
+        } ;
+    }
+
+    public function testAMediaIsNeverFiledInAFolderRemovedMeanwhile() :void
+    {
+        $key = $this->record() ;
+
+        $this->after( fn() :?object => $this->folderRecords->delete( [ Arango::VALUE => '100' ] ) ) ;
+
+        $this->assertRefused( 422 , 'foreignFolder' , $this->ask( 'patch' , $key , [ Schema::IS_PART_OF => '100' , Schema::CAPTION => 'Facade' ] ) ) ;
+        $this->assertNull( $this->records->find( $key )[ Schema::IS_PART_OF ] ?? null ) ;
+        $this->assertNull( $this->records->find( $key )[ Schema::CAPTION ] ?? null , 'nothing is written' ) ;
+    }
+
+    public function testAMediaFiledInAFolderMovedMeanwhileHasItsNewPath() :void
+    {
+        $key  = $this->record() ;
+        $pine = $this->folderRecords->add( 'Pine' , 'posters' , '100' ) ;
+
+        $this->after( fn() :mixed => $this->folderRecords->update( [ Arango::VALUE => $pine , Arango::DOC => [ Schema::IS_PART_OF => null , MediaProp::ANCESTORS => [] ] ] ) ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $key , [ Schema::IS_PART_OF => $pine ] )->getStatusCode() ) ;
+        $this->assertSame( [ $pine ] , $this->records->find( $key )[ MediaProp::ANCESTORS ] ?? null ) ;
+    }
+
+    public function testAMediaNeverComesOutOfAFolderClosedMeanwhile() :void
+    {
+        $key = $this->record( '100' ) ;
+
+        $this->after( function() use ( $key ) :void
+        {
+            $this->folderRecords->update( [ Arango::VALUE => '100' , Arango::DOC => [ MediaProp::CLOSED => true , MediaProp::CLOSED_IN => '100' ] ] ) ;
+            $this->records->update( [ Arango::VALUE => $key , Arango::DOC => [ MediaProp::CLOSED_IN => '100' ] ] ) ;
+        }) ;
+
+        $this->assertSame( 404 , $this->ask( 'patch' , $key , [ Schema::IS_PART_OF => null ] )->getStatusCode() , 'who it is not shared with no longer sees it' ) ;
+        $this->assertSame( '100' , $this->records->find( $key )[ Schema::IS_PART_OF ] ?? null ) ;
+    }
+
+    public function testAMediaGoneMeanwhileIsNotFound() :void
+    {
+        $key = $this->record() ;
+
+        $this->after( fn() :mixed => $this->records->update( [ Arango::VALUE => $key , Arango::DOC => [ MediaProp::TRASHED => '2027-01-02T10:00:00Z' ] ] ) ) ;
+
+        $this->assertSame( 404 , $this->ask( 'patch' , $key , [ Schema::IS_PART_OF => '100' ] )->getStatusCode() ) ;
+        $this->assertNull( $this->records->find( $key )[ Schema::IS_PART_OF ] ?? null ) ;
+    }
+
+    public function testAMediaRestoredWhileItsFolderIsRemovedGoesBackToTheRoot() :void
+    {
+        $key = $this->record( '100' ) ;
+
+        $this->ask( 'delete' , $key ) ;
+
+        $this->after( fn() :?object => $this->folderRecords->delete( [ Arango::VALUE => '100' ] ) ) ;
+
+        $this->assertSame( 200 , $this->ask( 'restore' , $key )->getStatusCode() ) ;
+        $this->assertNull( $this->records->find( $key )[ Schema::IS_PART_OF ] ?? null ) ;
+        $this->assertSame( [] , $this->records->find( $key )[ MediaProp::ANCESTORS ] ?? null ) ;
+    }
+
+    public function testATextChangedAloneNeedsNoTransaction() :void
+    {
+        $key = $this->record() ;
+
+        $this->after( fn() :mixed => $this->fail( 'The tree is not held for a text.' ) ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $key , [ Schema::CAPTION => 'Facade' ] )->getStatusCode() ) ;
+        $this->assertSame( 'Facade' , $this->records->find( $key )[ Schema::CAPTION ] ?? null ) ;
     }
 }

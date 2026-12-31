@@ -225,19 +225,8 @@ final readonly class MediaMover
      */
     public function check( string $key , string $catalogue , ?string $folder = null , bool $confirmed = false , ?string $account = null ) :object
     {
-        $media = $this->read( $key ) ?? throw new MediaRejectedException
-        (
-            MediaRejection::UNKNOWN_MEDIA ,
-            $catalogue ,
-            sprintf( 'No media "%s" out of the trash can be moved.' , $key )
-        ) ;
-
+        $media = $this->movable( $key , $catalogue ) ;
         $rules = $this->catalogues->open( $catalogue ) ;
-
-        if ( self::text( $media->{ MediaProp::CATALOGUE } ?? null ) === $catalogue )
-        {
-            throw new MediaRejectedException( MediaRejection::SAME_CATALOGUE , $catalogue , sprintf( 'The media "%s" is already in the catalogue "%s".' , $key , $catalogue ) ) ;
-        }
 
         if ( self::isEmbedded( $media ) )
         {
@@ -253,22 +242,11 @@ final readonly class MediaMover
         $this->assertNoDuplicate( $media , $rules , $closedIn ) ;
         $this->assertRoom( $media , $rules ) ;
 
-        if ( $folder !== null && $this->folders?->belongsTo( $folder , $catalogue ) !== true )
-        {
-            throw new InvalidArgumentException( 'The folder must be a folder of the catalogue.' ) ;
-        }
-
+        $this->assertFolder( $folder , $catalogue ) ;
         $this->assertLinks( $key , $catalogue ) ;
         $this->assertSvg( $media , $rules ) ;
 
-        $unpublished = !$rules->public && ( $media->{ Schema::DATE_PUBLISHED } ?? null ) !== null ;
-        $hidden      = $closedIn !== null && ( $media->{ MediaProp::CLOSED_IN } ?? null ) === null ;
-
-        if ( $unpublished || $hidden )
-        {
-            $this->attacher?->assertReleasable( [ $key ] , $confirmed ) ;
-        }
-
+        $this->assertShown( $media , $rules , $closedIn , $confirmed ) ;
         $this->assertClean( $media , $catalogue , $account ) ;
 
         return $media ;
@@ -338,35 +316,17 @@ final readonly class MediaMover
      */
     public function move( string $key , string $catalogue , ?string $folder = null , ?string $account = null , bool $confirmed = false ) :array
     {
-        $media     = $this->check( $key , $catalogue , $folder , $confirmed , $account ) ;
-        $rules     = $this->catalogues->get( $catalogue ) ;
-        $ancestors = $folder === null ? [] : ( $this->folders?->ancestorsOf( $folder ) ?? [ $folder ] ) ;
-        $closedIn  = $this->folders?->closedInOf( $folder ) ;
+        $this->check( $key , $catalogue , $folder , $confirmed , $account ) ;
 
-        $fields =
-        [
-            MediaProp::CATALOGUE => $catalogue ,
-            Schema::IS_PART_OF   => $folder ,
-            MediaProp::ANCESTORS => $ancestors ,
-            ...( $rules === null ? [] : $this->dropped( $media , $rules ) ) ,
-        ] ;
+        // Read again, its folder checked and the media written together : the folder does not go, nor close, in between.
 
-        if ( $closedIn !== ( $media->{ MediaProp::CLOSED_IN } ?? null ) )
+        $fields = [] ;
+        $work   = function() use ( $account , $catalogue , $confirmed , &$fields , $folder , $key ) :void
         {
-            $fields[ MediaProp::CLOSED_IN ] = $closedIn ;
-        }
+            $fields = $this->write( $key , $catalogue , $folder , $account , $confirmed ) ;
+        } ;
 
-        if ( $rules?->public !== true )
-        {
-            $fields[ Schema::DATE_PUBLISHED   ] = null ;
-            $fields[ MediaProp::PUBLISHED_BY ] = null ;
-        }
-
-        $fields = [ ...$fields , ...mediaAutoPublication( $rules , [ ...get_object_vars( $media ) , MediaProp::CLOSED_IN => $closedIn ] , $account ) ] ;
-
-        $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
-
-        $this->folders?->settle( MediaShareObject::MEDIA , $key , $folder , $ancestors , $closedIn ) ;
+        $this->folders === null ? $work() : $this->folders->atomic( $work ) ;
 
         $this->shares?->removeOf( MediaShareObject::MEDIA , $key ) ;
         $this->links?->removeOf( MediaShareObject::MEDIA , $key ) ;
@@ -467,6 +427,24 @@ final readonly class MediaMover
                 $rules->key ,
                 sprintf( 'The image has %d × %d pixels, the catalogue "%s" takes %d at most.' , $width , $height , $rules->key , $rules->maxPixels )
             ) ;
+        }
+    }
+
+    /**
+     * Refuses a folder that is not one of the target.
+     *
+     * @param string|null $folder    The key of the folder ; null for the root of the target.
+     * @param string      $catalogue The key of the target.
+     *
+     * @return void
+     *
+     * @throws InvalidArgumentException
+     */
+    private function assertFolder( ?string $folder , string $catalogue ) :void
+    {
+        if ( $folder !== null && $this->folders?->belongsTo( $folder , $catalogue ) !== true )
+        {
+            throw new InvalidArgumentException( 'The folder must be a folder of the catalogue.' ) ;
         }
     }
 
@@ -596,6 +574,31 @@ final readonly class MediaMover
     }
 
     /**
+     * Refuses a move the resources that use the media would no longer show it after, when it is not confirmed : its
+     * publication ends, or it goes to a closed folder.
+     *
+     * @param object      $media     The record.
+     * @param Catalogue   $rules     The target.
+     * @param string|null $closedIn  The key of the closed folder it goes to ; null for none.
+     * @param bool        $confirmed Whether the caller confirms it.
+     *
+     * @return void
+     *
+     * @throws BindException
+     * @throws MediaRejectedException
+     */
+    private function assertShown( object $media , Catalogue $rules , ?string $closedIn , bool $confirmed ) :void
+    {
+        $unpublished = !$rules->public && ( $media->{ Schema::DATE_PUBLISHED } ?? null ) !== null ;
+        $hidden      = $closedIn !== null && ( $media->{ MediaProp::CLOSED_IN } ?? null ) === null ;
+
+        if ( $unpublished || $hidden )
+        {
+            $this->attacher?->assertReleasable( [ self::text( $media->{ Schema::_KEY } ?? null ) ] , $confirmed ) ;
+        }
+    }
+
+    /**
      * Refuses a SVG that does more than draw : its file is read again, once the record alone refuses nothing.
      *
      * @throws LogicException         When no temporary file can be made.
@@ -697,6 +700,34 @@ final readonly class MediaMover
     }
 
     /**
+     * Reads a media that may move : it is out of the trash, and not in the target yet.
+     *
+     * @param string $key       The key of the media.
+     * @param string $catalogue The key of the target.
+     *
+     * @return object The record, with the fields of {@see self::FIELDS}.
+     *
+     * @throws BindException
+     * @throws MediaRejectedException
+     */
+    private function movable( string $key , string $catalogue ) :object
+    {
+        $media = $this->read( $key ) ?? throw new MediaRejectedException
+        (
+            MediaRejection::UNKNOWN_MEDIA ,
+            $catalogue ,
+            sprintf( 'No media "%s" out of the trash can be moved.' , $key )
+        ) ;
+
+        if ( self::text( $media->{ MediaProp::CATALOGUE } ?? null ) === $catalogue )
+        {
+            throw new MediaRejectedException( MediaRejection::SAME_CATALOGUE , $catalogue , sprintf( 'The media "%s" is already in the catalogue "%s".' , $key , $catalogue ) ) ;
+        }
+
+        return $media ;
+    }
+
+    /**
      * A number read on a record ; 0 when it is none.
      */
     private static function number( mixed $value ) :int
@@ -746,5 +777,61 @@ final readonly class MediaMover
     private static function text( mixed $value ) :string
     {
         return is_string( $value ) ? $value : '' ;
+    }
+
+    /**
+     * Writes the move of a media : the work of the transaction of {@see move()}. What another caller may have changed since
+     * {@see check()} is looked into again : the media, its folder, and whether the resources still show it.
+     *
+     * @param string      $key       The key of the media.
+     * @param string      $catalogue The key of the target.
+     * @param string|null $folder    The key of a folder of the target ; null for its root.
+     * @param string|null $account   The key of the user who moves it.
+     * @param bool        $confirmed Whether the caller confirms that the resources that use the media no longer show it.
+     *
+     * @return array<string, mixed> The fields written.
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the folder is not one of the target.
+     * @throws MediaRejectedException   When the move is refused.
+     */
+    private function write( string $key , string $catalogue , ?string $folder , ?string $account , bool $confirmed ) :array
+    {
+        $media     = $this->movable( $key , $catalogue ) ;
+        $rules     = $this->catalogues->open( $catalogue ) ;
+        $ancestors = $folder === null ? [] : ( $this->folders?->ancestorsOf( $folder ) ?? [ $folder ] ) ;
+        $closedIn  = $this->folders?->closedInOf( $folder ) ;
+
+        $this->assertFolder( $folder , $catalogue ) ;
+        $this->assertShown( $media , $rules , $closedIn , $confirmed ) ;
+
+        $fields =
+        [
+            MediaProp::CATALOGUE => $catalogue ,
+            Schema::IS_PART_OF   => $folder ,
+            MediaProp::ANCESTORS => $ancestors ,
+            ...$this->dropped( $media , $rules ) ,
+        ] ;
+
+        if ( $closedIn !== ( $media->{ MediaProp::CLOSED_IN } ?? null ) )
+        {
+            $fields[ MediaProp::CLOSED_IN ] = $closedIn ;
+        }
+
+        if ( !$rules->public )
+        {
+            $fields[ Schema::DATE_PUBLISHED   ] = null ;
+            $fields[ MediaProp::PUBLISHED_BY ] = null ;
+        }
+
+        $fields = [ ...$fields , ...mediaAutoPublication( $rules , [ ...get_object_vars( $media ) , MediaProp::CLOSED_IN => $closedIn ] , $account ) ] ;
+
+        $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
+
+        // Nothing to correct in a transaction ; without one, the folder may have changed.
+
+        $this->folders?->settle( MediaShareObject::MEDIA , $key , $folder , $ancestors , $closedIn ) ;
+
+        return $fields ;
     }
 }

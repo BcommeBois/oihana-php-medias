@@ -265,23 +265,27 @@ class MediaFoldersController extends DocumentsController
      */
     public function delete( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $folder = $this->managed( $request , $args , static fn( MediaAccess $access ) :bool => $access->leaves() , $denial ) ;
-
-        if ( $folder === null )
-        {
-            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
-        }
-
         $key = $this->keyOf( $args ) ;
 
         // Looked into and removed together : a file sent meanwhile is there before, or finds its folder gone.
 
-        $removed = $this->folders->atomic( fn() :mixed => match ( true )
+        $removed = $this->folders->atomic( function() use ( $args , $key , $request ) :mixed
         {
-            !$this->folders->isEmpty( $key )                                   => MediaRefusal::NOT_EMPTY ,
-            $this->isClosed( $folder ) && $this->folders->isTrashing( $key ) => MediaProp::TRASHED ,
-            default                                                            => $this->model->delete( [ Arango::VALUE => $key ] ) ,
+            $folder = $this->managed( $request , $args , static fn( MediaAccess $access ) :bool => $access->leaves() , $denial ) ;
+
+            return match ( true )
+            {
+                $folder === null                                                 => $denial ?? HttpStatusCode::NOT_FOUND ,
+                !$this->folders->isEmpty( $key )                                 => MediaRefusal::NOT_EMPTY ,
+                $this->isClosed( $folder ) && $this->folders->isTrashing( $key ) => MediaProp::TRASHED ,
+                default                                                          => $this->model->delete( [ Arango::VALUE => $key ] ) ,
+            } ;
         }) ;
+
+        if ( is_int( $removed ) )
+        {
+            return $this->fail( $request , $response , $removed ) ;
+        }
 
         if ( is_string( $removed ) )
         {
@@ -343,86 +347,26 @@ class MediaFoldersController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $error ) ;
         }
 
-        $folder = $this->managed( $request , $args , static fn( MediaAccess $access ) :bool => $access->updates() , $denial , $access ) ;
+        $turns = array_key_exists( MediaProp::CLOSED , $fields ) ;
 
-        if ( $folder === null )
+        // Checked and written together : no other folder takes its name, or goes under it, in between.
+
+        $changed = $this->folders->atomic( function() use ( $args , &$failure , $fields , $request , $response ) :bool
         {
-            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+            return $this->change( $request , $response , $args , $fields , $failure ) ;
+        }) ;
+
+        if ( $changed !== true )
+        {
+            return $failure ;
         }
 
-        $key       = $this->keyOf( $args ) ;
-        $catalogue = $folder->{ MediaProp::CATALOGUE } ?? null ;
-        $catalogue = is_string( $catalogue ) ? $catalogue : '' ;
-        $placed    = array_key_exists( Schema::IS_PART_OF , $fields ) ;
-        $parent    = $placed ? $fields[ Schema::IS_PART_OF ] : $this->parentOf( $folder ) ;
-        $parent    = is_string( $parent ) ? $parent : null ;
-        $name      = array_key_exists( Schema::NAME , $fields ) ? $fields[ Schema::NAME ] : ( $folder->{ Schema::NAME } ?? null ) ;
-
-        $moved = $placed && $parent !== $this->parentOf( $folder ) ;
-
-        $wasClosed = $this->isClosed( $folder ) ;
-        $closed    = ( $fields[ MediaProp::CLOSED ] ?? $wasClosed ) === true ;
-        $turned    = $closed !== $wasClosed ;
-
-        unset( $fields[ MediaProp::CLOSED ] ) ;
-
-        if ( $turned && $moved )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'A folder is not moved while it is closed or opened : ask one, then the other.' ) ;
-        }
-
-        if ( $turned && ( $access?->manages !== true || $this->account( $request ) === null ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Closing the folder, or opening it, is not allowed.' , [ Output::REASON => MediaRefusal::CLOSING ] ) ;
-        }
-
-        if ( $turned && $closed && !$this->closedFoldersIn( $catalogue ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( self::NO_CLOSED_FOLDERS , $catalogue ) , [ Output::REASON => MediaSecurityField::CLOSED_FOLDERS ] ) ;
-        }
-
-        if ( $moved )
-        {
-            $capable = $access?->manages === true || $this->granted( $request , mediaManageCapability( $catalogue ) ) ;
-            $denial  = $access?->leaves() === true ? $this->folderDenial( $request , $this->folders , $parent , $capable ) : HttpStatusCode::FORBIDDEN ;
-
-            if ( $denial !== null )
-            {
-                $foreign = $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ;
-
-                return $this->fail
-                (
-                    $request ,
-                    $response ,
-                    $denial ,
-                    $foreign ? self::FOREIGN_PARENT : 'Moving the folder there is not allowed.' ,
-                    [ Output::REASON => $foreign ? MediaRefusal::FOREIGN_FOLDER : MediaRefusal::PLACE ]
-                ) ;
-            }
-        }
-
-        if ( $parent !== null && ( !$this->folders->belongsTo( $parent , $catalogue ) || $this->folders->isWithin( $parent , $key ) ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PARENT , [ Output::REASON => MediaRefusal::FOREIGN_FOLDER ] ) ;
-        }
-
-        if ( is_string( $name ) && $this->folders->nameTaken( $catalogue , $parent , $name , $key ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) , [ Output::REASON => MediaRefusal::NAME_TAKEN ] ) ;
-        }
-
-        $this->folders->atomic
-        (
-            fn() :mixed => $this->write( $request , $folder , $fields , $parent , $placed , $moved , $turned ? $closed : null ) ,
-            $turned
-        ) ;
-
-        if ( $turned )
+        if ( $turns )
         {
             $this->forgetCaller( $request ) ;
         }
 
-        return $this->success( $request , $response , $this->readFolder( $request , $key ) ) ;
+        return $this->success( $request , $response , $this->readFolder( $request , $this->keyOf( $args ) ) ) ;
     }
 
     /**
@@ -474,54 +418,24 @@ class MediaFoldersController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'A folder needs a name and a catalogue.' ) ;
         }
 
-        $denial = match ( true )
-        {
-            !$this->catalogues->has( $catalogue ) => HttpStatusCode::FORBIDDEN ,
-            default                               => $this->folderDenial( $request , $this->folders , $parent , $this->granted( $request , mediaManageCapability( $catalogue ) ) ) ,
-        } ;
+        // Checked and made together : no other folder takes its name, and its parent stays, in between.
 
-        if ( $denial !== null )
+        $folder = $this->folders->atomic( function() use ( $catalogue , $closed , &$failure , $fields , $name , $parent , $request , $response ) :?object
         {
-            $foreign = $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ;
+            return $this->create( $request , $response , $fields , $catalogue , $name , $parent , $closed , $failure ) ;
+        }) ;
 
-            return $this->fail
-            (
-                $request ,
-                $response ,
-                $denial ,
-                $foreign ? self::FOREIGN_PLACE : sprintf( 'Making a folder there, in the catalogue "%s", is not allowed.' , $catalogue ) ,
-                [ Output::REASON => $foreign ? MediaRefusal::FOREIGN_FOLDER : MediaRefusal::PLACE ]
-            ) ;
+        if ( !is_object( $folder ) )
+        {
+            return $failure ;
         }
-
-        if ( !$this->folders->belongsTo( $parent , $catalogue ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PLACE , [ Output::REASON => MediaRefusal::FOREIGN_FOLDER ] ) ;
-        }
-
-        if ( $closed && !$this->closesIn( $request , $catalogue , $parent ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Making a closed folder there is not allowed.' , [ Output::REASON => MediaRefusal::CLOSING ] ) ;
-        }
-
-        if ( $closed && !$this->closedFoldersIn( $catalogue ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( self::NO_CLOSED_FOLDERS , $catalogue ) , [ Output::REASON => MediaSecurityField::CLOSED_FOLDERS ] ) ;
-        }
-
-        if ( $this->folders->nameTaken( $catalogue , $parent , $name ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) , [ Output::REASON => MediaRefusal::NAME_TAKEN ] ) ;
-        }
-
-        $folder = $this->folders->atomic( fn() :mixed => $this->make( $request , $fields , $parent , $closed ) , $closed ) ;
 
         if ( $closed )
         {
             $this->forgetCaller( $request ) ;
         }
 
-        $key = is_object( $folder ) ? ( $folder->{ Schema::_KEY } ?? null ) : null ;
+        $key = $folder->{ Schema::_KEY } ?? null ;
 
         return $this->success
         (
@@ -645,6 +559,108 @@ class MediaFoldersController extends DocumentsController
     }
 
     /**
+     * Checks the change of a folder, then writes it : the work of the transaction of {@see patch()}.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the folder.
+     * @param array<string,mixed> $fields   The properties changed, as {@see readBody()} reads them.
+     * @param mixed               $failure  Set to the answer of a refusal.
+     *
+     * @return bool False when it is refused : nothing is written.
+     *
+     * @throws BindException   If a bind variable is already bound to another value.
+     * @throws CasbinException When the capability cannot be checked.
+     * @throws LogicException  When the folder is closed or opened, and the tree has no transaction.
+     */
+    private function change( ?Request $request , ?Response $response , array $args , array $fields , mixed &$failure ) :bool
+    {
+        $folder = $this->managed( $request , $args , static fn( MediaAccess $access ) :bool => $access->updates() , $denial , $access ) ;
+
+        if ( $folder === null )
+        {
+            $failure = $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+            return false ;
+        }
+
+        $key       = $this->keyOf( $args ) ;
+        $catalogue = $folder->{ MediaProp::CATALOGUE } ?? null ;
+        $catalogue = is_string( $catalogue ) ? $catalogue : '' ;
+        $placed    = array_key_exists( Schema::IS_PART_OF , $fields ) ;
+        $parent    = $placed ? $fields[ Schema::IS_PART_OF ] : $this->parentOf( $folder ) ;
+        $parent    = is_string( $parent ) ? $parent : null ;
+        $name      = array_key_exists( Schema::NAME , $fields ) ? $fields[ Schema::NAME ] : ( $folder->{ Schema::NAME } ?? null ) ;
+
+        $moved = $placed && $parent !== $this->parentOf( $folder ) ;
+
+        $wasClosed = $this->isClosed( $folder ) ;
+        $closed    = ( $fields[ MediaProp::CLOSED ] ?? $wasClosed ) === true ;
+        $turned    = $closed !== $wasClosed ;
+
+        unset( $fields[ MediaProp::CLOSED ] ) ;
+
+        if ( $turned && $moved )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'A folder is not moved while it is closed or opened : ask one, then the other.' ) ;
+            return false ;
+        }
+
+        if ( $turned && ( $access?->manages !== true || $this->account( $request ) === null ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Closing the folder, or opening it, is not allowed.' , [ Output::REASON => MediaRefusal::CLOSING ] ) ;
+            return false ;
+        }
+
+        if ( $turned && $closed && !$this->closedFoldersIn( $catalogue ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( self::NO_CLOSED_FOLDERS , $catalogue ) , [ Output::REASON => MediaSecurityField::CLOSED_FOLDERS ] ) ;
+            return false ;
+        }
+
+        if ( $moved )
+        {
+            $capable = $access?->manages === true || $this->granted( $request , mediaManageCapability( $catalogue ) ) ;
+            $denial  = $access?->leaves() === true ? $this->folderDenial( $request , $this->folders , $parent , $capable ) : HttpStatusCode::FORBIDDEN ;
+
+            if ( $denial !== null )
+            {
+                $foreign = $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ;
+
+                $failure = $this->fail
+                (
+                    $request ,
+                    $response ,
+                    $denial ,
+                    $foreign ? self::FOREIGN_PARENT : 'Moving the folder there is not allowed.' ,
+                    [ Output::REASON => $foreign ? MediaRefusal::FOREIGN_FOLDER : MediaRefusal::PLACE ]
+                ) ;
+                return false ;
+            }
+        }
+
+        if ( $parent !== null && ( !$this->folders->belongsTo( $parent , $catalogue ) || $this->folders->isWithin( $parent , $key ) ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PARENT , [ Output::REASON => MediaRefusal::FOREIGN_FOLDER ] ) ;
+            return false ;
+        }
+
+        if ( is_string( $name ) && $this->folders->nameTaken( $catalogue , $parent , $name , $key ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) , [ Output::REASON => MediaRefusal::NAME_TAKEN ] ) ;
+            return false ;
+        }
+
+        if ( $turned )
+        {
+            $this->folders->assertAtomic() ;
+        }
+
+        $this->write( $request , $folder , $fields , $parent , $placed , $moved , $turned ? $closed : null ) ;
+
+        return true ;
+    }
+
+    /**
      * Whether the security of a catalogue lets its folders be closed ({@see MediaSecurity::$closedFolders}).
      *
      * @param string $catalogue The key of the catalogue.
@@ -721,6 +737,81 @@ class MediaFoldersController extends DocumentsController
             MediaClosing::SHARES    => $this->readShares?->countPaused( $key , $folders , $medias ) ?? 0 ,
             MediaClosing::USED      => $this->attacher?->used( array_values( array_map( MediaShareRights::keyOf( ... ) , $kept ) ) ) ?? 0 ,
         ] ;
+    }
+
+    /**
+     * Checks a new folder, then makes it : the work of the transaction of {@see post()}.
+     *
+     * @param Request|null        $request   The request.
+     * @param Response|null       $response  The response.
+     * @param array<string,mixed> $fields    Its name, its catalogue, its description, its color.
+     * @param string              $catalogue The key of its catalogue.
+     * @param string              $name      Its name.
+     * @param string|null         $parent    The key of its parent ; null for the root.
+     * @param bool                $closed    Whether it is made closed.
+     * @param mixed               $failure   Set to the answer of a refusal.
+     *
+     * @return object|null The folder ; null when it is refused : nothing is written.
+     *
+     * @throws BindException   If a bind variable is already bound to another value.
+     * @throws CasbinException When the capability cannot be checked.
+     * @throws LogicException  When it is made closed, and the tree has no transaction.
+     */
+    private function create( ?Request $request , ?Response $response , array $fields , string $catalogue , string $name , ?string $parent , bool $closed , mixed &$failure ) :?object
+    {
+        $denial = match ( true )
+        {
+            !$this->catalogues->has( $catalogue ) => HttpStatusCode::FORBIDDEN ,
+            default                               => $this->folderDenial( $request , $this->folders , $parent , $this->granted( $request , mediaManageCapability( $catalogue ) ) ) ,
+        } ;
+
+        if ( $denial !== null )
+        {
+            $foreign = $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ;
+
+            $failure = $this->fail
+            (
+                $request ,
+                $response ,
+                $denial ,
+                $foreign ? self::FOREIGN_PLACE : sprintf( 'Making a folder there, in the catalogue "%s", is not allowed.' , $catalogue ) ,
+                [ Output::REASON => $foreign ? MediaRefusal::FOREIGN_FOLDER : MediaRefusal::PLACE ]
+            ) ;
+            return null ;
+        }
+
+        if ( !$this->folders->belongsTo( $parent , $catalogue ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PLACE , [ Output::REASON => MediaRefusal::FOREIGN_FOLDER ] ) ;
+            return null ;
+        }
+
+        if ( $closed && !$this->closesIn( $request , $catalogue , $parent ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Making a closed folder there is not allowed.' , [ Output::REASON => MediaRefusal::CLOSING ] ) ;
+            return null ;
+        }
+
+        if ( $closed && !$this->closedFoldersIn( $catalogue ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( self::NO_CLOSED_FOLDERS , $catalogue ) , [ Output::REASON => MediaSecurityField::CLOSED_FOLDERS ] ) ;
+            return null ;
+        }
+
+        if ( $this->folders->nameTaken( $catalogue , $parent , $name ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) , [ Output::REASON => MediaRefusal::NAME_TAKEN ] ) ;
+            return null ;
+        }
+
+        if ( $closed )
+        {
+            $this->folders->assertAtomic() ;
+        }
+
+        $folder = $this->make( $request , $fields , $parent , $closed ) ;
+
+        return is_object( $folder ) ? $folder : (object) [] ;
     }
 
     /**

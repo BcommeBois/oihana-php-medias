@@ -22,6 +22,20 @@ Les règles de l'arbre :
 | Un dossier placé dans lui-même, ou dans un de ses descendants | `422` |
 | La suppression d'un dossier qui contient encore un dossier ou un média | `409` : il faut d'abord le vider |
 
+### Deux personnes au même moment
+
+Ces règles tiennent aussi quand deux personnes agissent au même moment. La bibliothèque vérifie la règle et écrit la fiche dans une seule transaction : la seconde personne attend la première, puis reçoit la réponse qui convient à l'arbre tel qu'il est devenu.
+
+Exemple : Léa place « Photos » dans « Affiches » pendant que Paul place « Affiches » dans « Photos ». Le premier déplacement est fait ; le second est refusé, avec `foreignFolder` dans `reason`.
+
+| Ce que font deux personnes en même temps | Ce que reçoit la seconde |
+|---|---|
+| Elles créent un dossier du même nom au même endroit | `409`, `nameTaken` |
+| L'une supprime un dossier, l'autre y range un média ou y crée un dossier | `409`, `notEmpty`, pour qui supprime ; `422`, `foreignFolder`, pour qui range ou crée |
+| L'une supprime un dossier, l'autre sort de la corbeille un média de ce dossier | `409`, `notEmpty`, pour qui supprime ; sinon le média revient à la racine |
+
+Pour cela, `MediaFolders` reçoit une transaction (voir les réglages ci-dessous). Sans elle, les règles sont vérifiées juste avant d'écrire, et deux gestes simultanés peuvent encore passer.
+
 ### Un dossier qui change pendant un envoi
 
 Un gros fichier met du temps à entrer : l'antivirus le lit, son image est préparée. Pendant ce temps, une autre personne peut déplacer ou supprimer le dossier.
@@ -39,7 +53,7 @@ Quand le dossier est supprimé, un fichier reçu par un [lien de dépôt](links.
 Trois réglages du projet sont nécessaires :
 
 - `MediasController`, `MediaAttachmentsController`, `MediaImporter` et `MediaDepositExaminer` reçoivent un `MediaPurger`. Sans lui, le média reste dans un dossier qui n'existe plus.
-- `MediaFolders` reçoit une transaction. La suppression y vérifie que le dossier est vide et le supprime en une seule fois.
+- `MediaFolders` reçoit une transaction. Les règles de l'arbre y sont vérifiées, et la fiche y est écrite, en une seule fois.
 - Cette transaction déclare les collections des dossiers, des médias, des partages et des liens de partage : supprimer un dossier supprime aussi ses partages et ses liens.
 
 Pour lister un dossier :
