@@ -211,6 +211,24 @@ fit    = "cover"
 
 > Une règle qui change ne casse jamais l'existant : un média que son catalogue ne prendrait plus reste lisible, et garde ses liens. La règle s'applique aux gestes suivants. `GET /medias?admitted=false` donne la liste de ces médias.
 
+### Deux personnes au même moment
+
+Modifier un catalogue réécrit toute sa fiche. Exemple : Paul interdit le téléchargement dans « Affiches » pendant que Léa en change la couleur. Les deux changements sont gardés.
+
+Deux changements qui ne vont pas ensemble ne sont pas écrits tous les deux. Exemple : Léa demande que les fichiers soient publiés dès leur envoi, et Paul rend le catalogue non public. Le premier est fait, le second est refusé (`422`), parce qu'un tel catalogue doit être public.
+
+Pour cela, `MediaCatalogues` reçoit une transaction, qui réserve la collection des catalogues et celle des propriétés :
+
+```php
+$catalogues = new MediaCatalogues
+(
+    $model , $medias , $storages , $properties ,
+    atomic : fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias_catalogues' , 'medias_properties' ] )
+) ;
+```
+
+Sans elle, le dernier changement écrit peut annuler l'autre.
+
 ## La courbe d'un catalogue
 
 Le [docteur](commands.md#le-docteur) mesure chaque catalogue à son passage. `MediaCataloguesController::history()` rend ces mesures, et `MediaStoragesController::history()` celles d'un stockage :

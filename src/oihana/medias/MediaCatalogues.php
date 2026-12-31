@@ -2,6 +2,7 @@
 
 namespace oihana\medias ;
 
+use Closure ;
 use InvalidArgumentException ;
 
 use oihana\arango\db\enums\AQL ;
@@ -66,6 +67,9 @@ use function oihana\medias\helpers\mediaUnadmittedFormats ;
  * ({@see MediaCatalogueRefusal::RESERVED}) : a client uses it for a page of its own, beside those of the catalogues.
  * A catalogue that has it already is kept.
  *
+ * A catalogue is read, checked and written in one transaction, when the application gives one ({@see self::__construct()},
+ * `$atomic`) : two changes made at the same moment are both kept, or the second one is refused when they do not go together.
+ *
  * The rights of a new catalogue are made apart, by {@see MediaCatalogueRights}. Its icon is a link to a media, not a field :
  * {@see \oihana\medias\controllers\MediaCataloguesController} writes and shows it, and it follows the export of the media.
  *
@@ -108,6 +112,10 @@ final readonly class MediaCatalogues
      * @param list<string>                               $reserved   The keys no new catalogue takes.
      * @param MediaEmbeds                                $embeds     The sites the instance keeps : a catalogue names
      *                                                               none other.
+     * @param (Closure(Closure():mixed):mixed)|null      $atomic     Runs a work in one transaction, all or none, and returns
+     *                                                               what the work returns. It holds the catalogues and the
+     *                                                               properties of media for itself (`exclusive`) ; null has
+     *                                                               none : the last change written may undo the other.
      */
     public function __construct
     (
@@ -117,7 +125,8 @@ final readonly class MediaCatalogues
         private ?MediaCatalogueProperties                  $properties = null ,
         private MediaTypes                                 $types      = new MediaTypes() ,
         private array                                      $reserved   = [] ,
-        private MediaEmbeds                                $embeds     = new MediaEmbeds()
+        private MediaEmbeds                                $embeds     = new MediaEmbeds() ,
+        private ?Closure                                   $atomic     = null
     )
     {
     }
@@ -300,24 +309,27 @@ final readonly class MediaCatalogues
      */
     public function archive( string $key ) :?object
     {
-        $current = $this->find( $key ) ;
-
-        if ( $current === null )
+        return self::object( $this->atomic( function() use ( $key ) :?object
         {
-            return null ;
-        }
+            $current = $this->find( $key ) ;
 
-        if ( ( mediaDocumentFields( $current )[ MediaCatalogue::SYSTEM ] ?? false ) === true )
-        {
-            throw new MediaCatalogueRefusedException
-            (
-                MediaCatalogueRefusal::SYSTEM ,
-                $key ,
-                sprintf( 'The catalogue "%s" is a system catalogue : clear its flag first.' , $key )
-            ) ;
-        }
+            if ( $current === null )
+            {
+                return null ;
+            }
 
-        return $this->write( $key , [ Schema::ACTIVE => false ] ) ;
+            if ( ( mediaDocumentFields( $current )[ MediaCatalogue::SYSTEM ] ?? false ) === true )
+            {
+                throw new MediaCatalogueRefusedException
+                (
+                    MediaCatalogueRefusal::SYSTEM ,
+                    $key ,
+                    sprintf( 'The catalogue "%s" is a system catalogue : clear its flag first.' , $key )
+                ) ;
+            }
+
+            return $this->write( $key , [ Schema::ACTIVE => false ] ) ;
+        })) ;
     }
 
     /**
@@ -338,29 +350,33 @@ final readonly class MediaCatalogues
      */
     public function change( string $key , array $fields , bool $narrow = false , array &$narrowed = [] ) :?object
     {
-        $fields  = $this->read( $fields , self::CHANGE_FIELDS ) ;
-        $current = $this->find( $key ) ;
+        $fields = $this->read( $fields , self::CHANGE_FIELDS ) ;
 
-        if ( $current === null )
+        return self::object( $this->atomic( function() use ( $fields , $key , $narrow , &$narrowed ) :?object
         {
-            return null ;
-        }
+            $current = $this->find( $key ) ;
 
-        $catalogue = $this->check
-        (
-            $key ,
-            [ ...mediaDocumentFields( $current ) , ...$fields ] ,
-            array_key_exists( MediaCatalogue::STORAGE , $fields ) ,
-            self::changesCopies( $fields ) ,
-            $fields
-        ) ;
+            if ( $current === null )
+            {
+                return null ;
+            }
 
-        if ( array_intersect_key( $fields , array_flip( self::RULES ) ) !== [] )
-        {
-            $narrowed = $this->follow( $key , $catalogue , $narrow ) ;
-        }
+            $catalogue = $this->check
+            (
+                $key ,
+                [ ...mediaDocumentFields( $current ) , ...$fields ] ,
+                array_key_exists( MediaCatalogue::STORAGE , $fields ) ,
+                self::changesCopies( $fields ) ,
+                $fields
+            ) ;
 
-        return $this->write( $key , self::document( $catalogue ) ) ;
+            if ( array_intersect_key( $fields , array_flip( self::RULES ) ) !== [] )
+            {
+                $narrowed = $this->follow( $key , $catalogue , $narrow ) ;
+            }
+
+            return $this->write( $key , self::document( $catalogue ) ) ;
+        })) ;
     }
 
     /**
@@ -384,20 +400,23 @@ final readonly class MediaCatalogues
         $fields    = $this->read( $fields , self::CREATE_FIELDS ) ;
         $catalogue = $this->check( $key , [ Schema::NAME => $key , ...$fields ] , true , true , $fields ) ;
 
-        if ( $this->find( $key ) !== null )
+        return self::object( $this->atomic( function() use ( $author , $catalogue , $key ) :?object
         {
-            return null ;
-        }
+            if ( $this->find( $key ) !== null )
+            {
+                return null ;
+            }
 
-        return self::object( $this->model->insert
-        ([
-            Arango::DOC =>
-            [
-                Schema::_KEY   => $key ,
-                ...self::document( $catalogue ) ,
-                Schema::AUTHOR => $author ,
-            ] ,
-        ])) ;
+            return self::object( $this->model->insert
+            ([
+                Arango::DOC =>
+                [
+                    Schema::_KEY   => $key ,
+                    ...self::document( $catalogue ) ,
+                    Schema::AUTHOR => $author ,
+                ] ,
+            ])) ;
+        })) ;
     }
 
     /**
@@ -440,74 +459,17 @@ final readonly class MediaCatalogues
      */
     public function import( array $documents , bool $apply = false ) :array
     {
-        $planned = [] ;
-
-        foreach ( $documents as $index => $document )
+        if ( !$apply )
         {
-            if ( !is_array( $document ) && !is_object( $document ) )
-            {
-                throw new InvalidArgumentException( sprintf( 'The catalogue n° %d must be a table.' , $index + 1 ) ) ;
-            }
-
-            $document = mediaDocumentFields( $document ) ;
-            $key      = $document[ Schema::_KEY ] ?? null ;
-
-            if ( !is_string( $key ) )
-            {
-                throw new InvalidArgumentException( sprintf( 'The catalogue n° %d must have a key, as a string.' , $index + 1 ) ) ;
-            }
-
-            if ( isset( $planned[ $key ] ) )
-            {
-                throw new InvalidArgumentException( sprintf( 'The catalogue "%s" is named twice.' , $key ) ) ;
-            }
-
-            unset( $document[ Schema::_KEY ] ) ;
-
-            $fields = $this->read( array_filter( $document , static fn( mixed $value ) :bool => $value !== null ) , self::IMPORT_FIELDS ) ;
-
-            if ( $this->find( $key ) === null )
-            {
-                $this->unreserved( $key ) ;
-            }
-
-            $planned[ $key ] = self::document( $this->check( $key , [ Schema::NAME => $key , ...self::FLAGS , ...$fields ] , true , true , $fields ) ) ;
+            return $this->plan( $documents , false ) ;
         }
 
         $changes = [] ;
 
-        foreach ( $planned as $key => $values )
+        $this->atomic( function() use ( &$changes , $documents ) :void
         {
-            $current = $this->find( $key ) ;
-
-            if ( $current === null )
-            {
-                $changes[ $key ] = MediaCatalogueChange::CREATED ;
-
-                if ( $apply )
-                {
-                    $this->model->insert( [ Arango::DOC => [ Schema::_KEY => $key , ...$values ] ] ) ;
-                }
-
-                continue ;
-            }
-
-            $stored = mediaDocumentFields( $current ) ;
-            $stored = array_map( static fn( string $name ) :mixed => $stored[ $name ] ?? null , array_combine( array_keys( $values ) , array_keys( $values ) ) ) ;
-
-            if ( self::same( $stored , $values ) )
-            {
-                $changes[ $key ] = MediaCatalogueChange::UNCHANGED ;
-                continue ;
-            }
-
-            $changes[ $key ] = MediaCatalogueChange::UPDATED ;
-
-            if ( $apply )
-            {
-                $this->write( $key , $values ) ;
-            }
-        }
+            $changes = $this->plan( $documents , true ) ;
+        }) ;
 
         return $changes ;
     }
@@ -566,33 +528,40 @@ final readonly class MediaCatalogues
             ) ;
         }
 
-        $register = Catalogues::fromDocuments( $this->documents() ) ;
-        $all      = $register->keys() ;
-        $active   = array_map( static fn( Catalogue $catalogue ) :string => $catalogue->key , $register->active() ) ;
-        $unknown  = array_values( array_diff( $sent , $all ) ) ;
-        $archived = array_values( array_diff( array_intersect( $sent , $all ) , $active ) ) ;
-        $missing  = array_values( array_diff( $active , $sent ) ) ;
+        $written = [] ;
 
-        if ( $unknown !== [] || $archived !== [] || $missing !== [] )
+        $this->atomic( function() use ( $sent , &$written ) :void
         {
-            throw new MediaCatalogueOrderRefusedException
-            (
-                MediaCatalogueOrderRefusal::CATALOGUES ,
-                'The order of the catalogues names exactly the active catalogues, each once.' ,
-                unknown  : $unknown  ,
-                archived : $archived ,
-                missing  : $missing
-            ) ;
-        }
+            $register = Catalogues::fromDocuments( $this->documents() ) ;
+            $all      = $register->keys() ;
+            $active   = array_map( static fn( Catalogue $catalogue ) :string => $catalogue->key , $register->active() ) ;
+            $unknown  = array_values( array_diff( $sent , $all ) ) ;
+            $archived = array_values( array_diff( array_intersect( $sent , $all ) , $active ) ) ;
+            $missing  = array_values( array_diff( $active , $sent ) ) ;
 
-        $documents = [] ;
+            if ( $unknown !== [] || $archived !== [] || $missing !== [] )
+            {
+                throw new MediaCatalogueOrderRefusedException
+                (
+                    MediaCatalogueOrderRefusal::CATALOGUES ,
+                    'The order of the catalogues names exactly the active catalogues, each once.' ,
+                    unknown  : $unknown  ,
+                    archived : $archived ,
+                    missing  : $missing
+                ) ;
+            }
 
-        foreach ( $sent as $rank => $key )
-        {
-            $documents[ $key ] = [ MediaCatalogue::ORDER => $rank + 1 ] ;
-        }
+            $documents = [] ;
 
-        return $this->model->updateMany( [ Arango::DOCUMENTS => $documents ] ) ;
+            foreach ( $sent as $rank => $key )
+            {
+                $documents[ $key ] = [ MediaCatalogue::ORDER => $rank + 1 ] ;
+            }
+
+            $written = $this->model->updateMany( [ Arango::DOCUMENTS => $documents ] ) ;
+        }) ;
+
+        return $written ;
     }
 
     /**
@@ -618,19 +587,22 @@ final readonly class MediaCatalogues
      */
     public function restore( string $key ) :?object
     {
-        $current = $this->find( $key ) ;
-
-        if ( $current === null )
+        return self::object( $this->atomic( function() use ( $key ) :?object
         {
-            return null ;
-        }
+            $current = $this->find( $key ) ;
 
-        if ( ( mediaDocumentFields( $current )[ Schema::ACTIVE ] ?? true ) !== false )
-        {
-            return $this->write( $key , [ Schema::ACTIVE => true ] ) ;
-        }
+            if ( $current === null )
+            {
+                return null ;
+            }
 
-        return $this->write( $key , [ Schema::ACTIVE => true , MediaCatalogue::ORDER => $this->last() + 1 ] ) ;
+            if ( ( mediaDocumentFields( $current )[ Schema::ACTIVE ] ?? true ) !== false )
+            {
+                return $this->write( $key , [ Schema::ACTIVE => true ] ) ;
+            }
+
+            return $this->write( $key , [ Schema::ACTIVE => true , MediaCatalogue::ORDER => $this->last() + 1 ] ) ;
+        })) ;
     }
 
     /**
@@ -654,18 +626,21 @@ final readonly class MediaCatalogues
             throw new InvalidArgumentException( 'The body changes nothing.' ) ;
         }
 
-        $current = $this->find( $key ) ;
-
-        if ( $current === null )
+        return self::object( $this->atomic( function() use ( $fields , $key ) :?object
         {
-            return null ;
-        }
+            $current = $this->find( $key ) ;
 
-        $before   = mediaDocumentFields( $current )[ MediaConfig::SECURITY ] ?? [] ;
-        $before   = is_array( $before ) || is_object( $before ) ? mediaDocumentFields( $before ) : [] ;
-        $security = MediaSecurity::fromArray( [ ...$before , ...$fields ] ) ;
+            if ( $current === null )
+            {
+                return null ;
+            }
 
-        return $this->write( $key , [ MediaConfig::SECURITY => self::secured( $security ) ] ) ;
+            $before   = mediaDocumentFields( $current )[ MediaConfig::SECURITY ] ?? [] ;
+            $before   = is_array( $before ) || is_object( $before ) ? mediaDocumentFields( $before ) : [] ;
+            $security = MediaSecurity::fromArray( [ ...$before , ...$fields ] ) ;
+
+            return $this->write( $key , [ MediaConfig::SECURITY => self::secured( $security ) ] ) ;
+        })) ;
     }
 
     /**
@@ -715,40 +690,44 @@ final readonly class MediaCatalogues
      */
     public function update( string $key , array $fields , bool $rules = false , bool $storage = false ) :?object
     {
-        $fields  = $this->read( $fields , self::UPDATE_FIELDS ) ;
-        $current = $this->find( $key ) ;
+        $fields = $this->read( $fields , self::UPDATE_FIELDS ) ;
 
-        if ( $current === null )
+        return self::object( $this->atomic( function() use ( $fields , $key , $rules , $storage ) :?object
         {
-            return null ;
-        }
+            $current = $this->find( $key ) ;
 
-        $changesRules   = array_intersect_key( $fields , array_flip( self::RULES ) ) !== [] ;
-        $changesStorage = array_key_exists( MediaCatalogue::STORAGE , $fields ) ;
+            if ( $current === null )
+            {
+                return null ;
+            }
 
-        if ( $changesRules && !$rules )
-        {
-            throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::RULES , $key , sprintf( 'The rules of the catalogue "%s" change with the right of the rules only.' , $key ) ) ;
-        }
+            $changesRules   = array_intersect_key( $fields , array_flip( self::RULES ) ) !== [] ;
+            $changesStorage = array_key_exists( MediaCatalogue::STORAGE , $fields ) ;
 
-        if ( $changesStorage && !$storage )
-        {
-            throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::STORAGE , $key , sprintf( 'The storage of the catalogue "%s" changes with the right of the storage only.' , $key ) ) ;
-        }
+            if ( $changesRules && !$rules )
+            {
+                throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::RULES , $key , sprintf( 'The rules of the catalogue "%s" change with the right of the rules only.' , $key ) ) ;
+            }
 
-        if ( ( $changesRules || $changesStorage ) && ( mediaDocumentFields( $current )[ MediaCatalogue::PROTECTED ] ?? false ) === true )
-        {
-            throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::PROTECTED , $key , sprintf( 'The catalogue "%s" is protected : its rules and its storage do not change through a route.' , $key ) ) ;
-        }
+            if ( $changesStorage && !$storage )
+            {
+                throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::STORAGE , $key , sprintf( 'The storage of the catalogue "%s" changes with the right of the storage only.' , $key ) ) ;
+            }
 
-        $catalogue = $this->check( $key , [ ...mediaDocumentFields( $current ) , ...$fields ] , $changesStorage , self::changesCopies( $fields ) , $fields ) ;
+            if ( ( $changesRules || $changesStorage ) && ( mediaDocumentFields( $current )[ MediaCatalogue::PROTECTED ] ?? false ) === true )
+            {
+                throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::PROTECTED , $key , sprintf( 'The catalogue "%s" is protected : its rules and its storage do not change through a route.' , $key ) ) ;
+            }
 
-        if ( $changesRules )
-        {
-            $this->follow( $key , $catalogue , false ) ;
-        }
+            $catalogue = $this->check( $key , [ ...mediaDocumentFields( $current ) , ...$fields ] , $changesStorage , self::changesCopies( $fields ) , $fields ) ;
 
-        return $this->write( $key , self::document( $catalogue ) ) ;
+            if ( $changesRules )
+            {
+                $this->follow( $key , $catalogue , false ) ;
+            }
+
+            return $this->write( $key , self::document( $catalogue ) ) ;
+        })) ;
     }
 
     /**
@@ -804,6 +783,19 @@ final readonly class MediaCatalogues
         }
 
         return $usage ;
+    }
+
+    /**
+     * Runs a work in one transaction, all or none ; as it is when the catalogues have none ({@see __construct()}). It is never
+     * called in a work : the second transaction would wait for the first, without end.
+     *
+     * @param Closure():mixed $work The work.
+     *
+     * @return mixed What the work returns.
+     */
+    private function atomic( Closure $work ) :mixed
+    {
+        return $this->atomic === null ? $work() : ( $this->atomic )( $work ) ;
     }
 
     /**
@@ -1057,6 +1049,91 @@ final readonly class MediaCatalogues
     private static function object( mixed $written ) :?object
     {
         return is_object( $written ) ? $written : null ;
+    }
+
+    /**
+     * Reads and checks a list of catalogues, tells what changes, and writes it when asked : the work of {@see import()}.
+     *
+     * @param list<mixed> $documents The catalogues, each with its key (`_key`).
+     * @param bool        $apply     Whether to write.
+     *
+     * @return array<string, string> What changes, by key : a value of {@see MediaCatalogueChange}.
+     *
+     * @throws InvalidArgumentException       When a catalogue cannot be read, or cannot be used.
+     * @throws MediaCatalogueRefusedException When a catalogue is refused for its key, its types or its copies.
+     */
+    private function plan( array $documents , bool $apply ) :array
+    {
+        $planned = [] ;
+
+        foreach ( $documents as $index => $document )
+        {
+            if ( !is_array( $document ) && !is_object( $document ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue n° %d must be a table.' , $index + 1 ) ) ;
+            }
+
+            $document = mediaDocumentFields( $document ) ;
+            $key      = $document[ Schema::_KEY ] ?? null ;
+
+            if ( !is_string( $key ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue n° %d must have a key, as a string.' , $index + 1 ) ) ;
+            }
+
+            if ( isset( $planned[ $key ] ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue "%s" is named twice.' , $key ) ) ;
+            }
+
+            unset( $document[ Schema::_KEY ] ) ;
+
+            $fields = $this->read( array_filter( $document , static fn( mixed $value ) :bool => $value !== null ) , self::IMPORT_FIELDS ) ;
+
+            if ( $this->find( $key ) === null )
+            {
+                $this->unreserved( $key ) ;
+            }
+
+            $planned[ $key ] = self::document( $this->check( $key , [ Schema::NAME => $key , ...self::FLAGS , ...$fields ] , true , true , $fields ) ) ;
+        }
+
+        $changes = [] ;
+
+        foreach ( $planned as $key => $values )
+        {
+            $current = $this->find( $key ) ;
+
+            if ( $current === null )
+            {
+                $changes[ $key ] = MediaCatalogueChange::CREATED ;
+
+                if ( $apply )
+                {
+                    $this->model->insert( [ Arango::DOC => [ Schema::_KEY => $key , ...$values ] ] ) ;
+                }
+
+                continue ;
+            }
+
+            $stored = mediaDocumentFields( $current ) ;
+            $stored = array_map( static fn( string $name ) :mixed => $stored[ $name ] ?? null , array_combine( array_keys( $values ) , array_keys( $values ) ) ) ;
+
+            if ( self::same( $stored , $values ) )
+            {
+                $changes[ $key ] = MediaCatalogueChange::UNCHANGED ;
+                continue ;
+            }
+
+            $changes[ $key ] = MediaCatalogueChange::UPDATED ;
+
+            if ( $apply )
+            {
+                $this->write( $key , $values ) ;
+            }
+        }
+
+        return $changes ;
     }
 
     /**

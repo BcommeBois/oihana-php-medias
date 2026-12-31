@@ -2,6 +2,7 @@
 
 namespace oihana\medias ;
 
+use Closure ;
 use InvalidArgumentException ;
 
 use oihana\arango\db\options\UpdateOptions ;
@@ -36,6 +37,10 @@ use function oihana\medias\helpers\mediaPropertyTypeIssues ;
  * Every writing checks the property against its type and its catalogues ({@see MediaProperty::check()}) : a property
  * never asks more than its catalogues allow. The key of a property is its type and its name : `products.photos`.
  *
+ * A property is read, checked and written in one transaction, when the application gives one ({@see self::__construct()},
+ * `$atomic`) : two changes made at the same moment are both kept. The catalogues are read again in it (`$latest`) : the change
+ * may have waited for the one of a catalogue, and is checked against what it takes now.
+ *
  * ```php
  * $properties = new MediaProperties( $model , $resources , $catalogues ) ;
  *
@@ -54,12 +59,20 @@ final readonly class MediaProperties
      * @param GetModel&InsertModel&ListModel&UpdateModel $model      The model of the properties.
      * @param MediaResources                             $resources  The register of the types of resource.
      * @param Catalogues                                 $catalogues The register of the catalogues.
+     * @param (Closure():Catalogues)|null                $latest     Reads the catalogues as they are now, to check a property
+     *                                                               about to be written ; null checks it against `$catalogues`.
+     * @param (Closure(Closure():mixed):mixed)|null      $atomic     Runs a work in one transaction, all or none, and returns
+     *                                                               what the work returns. It holds the properties for itself
+     *                                                               (`exclusive`), and is given with `$latest` ; null has none :
+     *                                                               the last change written may undo the other.
      */
     public function __construct
     (
         private GetModel&InsertModel&ListModel&UpdateModel $model ,
         private MediaResources                             $resources ,
-        private Catalogues                                 $catalogues
+        private Catalogues                                 $catalogues ,
+        private ?Closure                                   $latest = null ,
+        private ?Closure                                   $atomic = null
     )
     {
     }
@@ -191,15 +204,19 @@ final readonly class MediaProperties
      */
     public function change( string $key , array $fields ) :?object
     {
-        $fields   = $this->read( $fields , self::CHANGE_FIELDS ) ;
-        $property = $this->preview( $key , $fields ) ;
+        $fields = $this->read( $fields , self::CHANGE_FIELDS ) ;
 
-        if ( $property === null )
+        return $this->writeObject( $this->atomic( function() use ( $fields , $key ) :?object
         {
-            return null ;
-        }
+            $property = $this->preview( $key , $fields ) ;
 
-        return $this->write( $key , [ ...$property->toArray() , ...array_intersect_key( $fields , array_flip( self::LABELS ) ) ] ) ;
+            if ( $property === null )
+            {
+                return null ;
+            }
+
+            return $this->write( $key , [ ...$property->toArray() , ...array_intersect_key( $fields , array_flip( self::LABELS ) ) ] ) ;
+        })) ;
     }
 
     /**
@@ -214,24 +231,28 @@ final readonly class MediaProperties
      */
     public function create( array $fields , ?string $author = null ) :?object
     {
-        $fields   = $this->read( $fields , self::CREATE_FIELDS ) ;
-        $property = $this->checked( $fields ) ;
+        $fields = $this->read( $fields , self::CREATE_FIELDS ) ;
 
-        if ( $this->find( $property->key() ) !== null )
+        return $this->writeObject( $this->atomic( function() use ( $author , $fields ) :?object
         {
-            return null ;
-        }
+            $property = $this->checked( $fields , $this->latest() ) ;
 
-        return $this->writeObject( $this->model->insert
-        ([
-            Arango::DOC =>
-            [
-                Schema::_KEY   => $property->key() ,
-                ...$property->toArray() ,
-                ...array_intersect_key( $fields , array_flip( self::LABELS ) ) ,
-                Schema::AUTHOR => $author ,
-            ] ,
-        ])) ;
+            if ( $this->find( $property->key() ) !== null )
+            {
+                return null ;
+            }
+
+            return $this->writeObject( $this->model->insert
+            ([
+                Arango::DOC =>
+                [
+                    Schema::_KEY   => $property->key() ,
+                    ...$property->toArray() ,
+                    ...array_intersect_key( $fields , array_flip( self::LABELS ) ) ,
+                    Schema::AUTHOR => $author ,
+                ] ,
+            ])) ;
+        })) ;
     }
 
     /**
@@ -334,8 +355,157 @@ final readonly class MediaProperties
      */
     public function import( array $documents , bool $apply = false ) :array
     {
-        $planned  = [] ;
-        $currents = [] ;
+        if ( !$apply )
+        {
+            return $this->plan( $documents , false ) ;
+        }
+
+        $changes = [] ;
+
+        $this->atomic( function() use ( &$changes , $documents ) :void
+        {
+            $changes = $this->plan( $documents , true ) ;
+        }) ;
+
+        return $changes ;
+    }
+
+    /**
+     * Returns a property as {@see change()} would make it, and writes nothing : a change is tried before it is made.
+     *
+     * @param string               $key    The key of the property.
+     * @param array<mixed, mixed>  $fields The fields to change.
+     *
+     * @return MediaProperty|null The property as it would be ; null when no property has this key.
+     *
+     * @throws InvalidArgumentException When {@see change()} would refuse the fields.
+     */
+    public function preview( string $key , array $fields ) :?MediaProperty
+    {
+        $fields  = $this->read( $fields , self::CHANGE_FIELDS ) ;
+        $current = $this->find( $key ) ;
+
+        if ( $current === null )
+        {
+            return null ;
+        }
+
+        $property = $this->checked( [ ...mediaDocumentFields( $current ) , ...$fields ] , $this->latest() ) ;
+
+        self::keepShape( MediaProperty::fromArray( $current ) , $property ) ;
+
+        return $property ;
+    }
+
+    /**
+     * Sets or clears the flag of a property the application needs ({@see MediaPropertyField::SYSTEM}) : no route does.
+     *
+     * @param string $key   The key of the property.
+     * @param bool   $value The flag.
+     *
+     * @return object|null The property ; null when no property has this key.
+     */
+    public function system( string $key , bool $value ) :?object
+    {
+        return $this->find( $key ) === null
+             ? null
+             : $this->write( $key , [ MediaPropertyField::SYSTEM => $value ] ) ;
+    }
+
+    /**
+     * Runs a work in one transaction, all or none ; as it is when the properties have none ({@see __construct()}). It is never
+     * called in a work : the second transaction would wait for the first, without end.
+     *
+     * @param Closure():mixed $work The work.
+     *
+     * @return mixed What the work returns.
+     */
+    private function atomic( Closure $work ) :mixed
+    {
+        return $this->atomic === null ? $work() : ( $this->atomic )( $work ) ;
+    }
+
+    /**
+     * Reads a property, and checks it against its type and its catalogues.
+     *
+     * @param array<string, mixed> $fields     The fields of the property.
+     * @param Catalogues           $catalogues The register of the catalogues ({@see latest()}).
+     *
+     * @return MediaProperty
+     *
+     * @throws InvalidArgumentException When the property cannot be read, or breaks a rule.
+     */
+    private function checked( array $fields , Catalogues $catalogues ) :MediaProperty
+    {
+        $property = MediaProperty::fromArray( $fields ) ;
+
+        $property->check( $this->resources , $catalogues ) ;
+
+        return $property ;
+    }
+
+    /**
+     * Keeps the shape of a property : one media, or a list. The code of a type shows a property as one or the other ;
+     * its `max` cannot make it the other — a property of one media becomes another property.
+     *
+     * @param MediaProperty $current  The property as it is.
+     * @param MediaProperty $property The property as it would be.
+     *
+     * @return void
+     *
+     * @throws MediaPropertyRefusedException When the property would change its shape.
+     */
+    private static function keepShape( MediaProperty $current , MediaProperty $property ) :void
+    {
+        if ( $current->isList() === $property->isList() )
+        {
+            return ;
+        }
+
+        $key = $property->key() ;
+
+        throw new MediaPropertyRefusedException
+        (
+            MediaPropertyRefusal::SHAPE ,
+            $key ,
+            sprintf
+            (
+                $current->isList()
+                    ? 'The property "%s" holds a list of media : its max cannot be 1. To hold one media, make another property.'
+                    : 'The property "%s" holds one media : its max cannot be more than 1. To hold a list, make another property.' ,
+                $key
+            ) ,
+            [ MediaPropertyField::MAX => $property->max ]
+        ) ;
+    }
+
+    /**
+     * Returns the catalogues a property about to be written is checked against : as they are now, when the application tells
+     * how to read them ({@see __construct()}).
+     *
+     * @return Catalogues
+     */
+    private function latest() :Catalogues
+    {
+        return $this->latest === null ? $this->catalogues : ( $this->latest )() ;
+    }
+
+    /**
+     * Reads and checks a list of properties, tells what changes, and writes it when asked : the work of {@see import()}.
+     *
+     * @param array<mixed> $documents The documents.
+     * @param bool         $apply     Whether to write.
+     *
+     * @return array<string, string> What each property becomes, by key : one of {@see MediaPropertyChange}.
+     *
+     * @throws InvalidArgumentException When a document cannot be read, breaks a rule, names a property twice, or changes
+     *                                  the shape of a property.
+     */
+    private function plan( array $documents , bool $apply ) :array
+    {
+        $planned    = [] ;
+        $currents   = [] ;
+        $catalogues = $this->latest() ;
 
         foreach ( array_values( $documents ) as $index => $document )
         {
@@ -350,7 +520,7 @@ final readonly class MediaProperties
             unset( $document[ Schema::_KEY ] ) ;
 
             $fields   = $this->read( $document , self::IMPORT_FIELDS ) ;
-            $property = $this->checked( $fields ) ;
+            $property = $this->checked( $fields , $catalogues ) ;
 
             if ( $key !== null && $key !== $property->key() )
             {
@@ -410,101 +580,6 @@ final readonly class MediaProperties
         }
 
         return $changes ;
-    }
-
-    /**
-     * Returns a property as {@see change()} would make it, and writes nothing : a change is tried before it is made.
-     *
-     * @param string               $key    The key of the property.
-     * @param array<mixed, mixed>  $fields The fields to change.
-     *
-     * @return MediaProperty|null The property as it would be ; null when no property has this key.
-     *
-     * @throws InvalidArgumentException When {@see change()} would refuse the fields.
-     */
-    public function preview( string $key , array $fields ) :?MediaProperty
-    {
-        $fields  = $this->read( $fields , self::CHANGE_FIELDS ) ;
-        $current = $this->find( $key ) ;
-
-        if ( $current === null )
-        {
-            return null ;
-        }
-
-        $property = $this->checked( [ ...mediaDocumentFields( $current ) , ...$fields ] ) ;
-
-        self::keepShape( MediaProperty::fromArray( $current ) , $property ) ;
-
-        return $property ;
-    }
-
-    /**
-     * Sets or clears the flag of a property the application needs ({@see MediaPropertyField::SYSTEM}) : no route does.
-     *
-     * @param string $key   The key of the property.
-     * @param bool   $value The flag.
-     *
-     * @return object|null The property ; null when no property has this key.
-     */
-    public function system( string $key , bool $value ) :?object
-    {
-        return $this->find( $key ) === null
-             ? null
-             : $this->write( $key , [ MediaPropertyField::SYSTEM => $value ] ) ;
-    }
-
-    /**
-     * Reads a property, and checks it against its type and its catalogues.
-     *
-     * @param array<string, mixed> $fields The fields of the property.
-     *
-     * @return MediaProperty
-     *
-     * @throws InvalidArgumentException When the property cannot be read, or breaks a rule.
-     */
-    private function checked( array $fields ) :MediaProperty
-    {
-        $property = MediaProperty::fromArray( $fields ) ;
-
-        $property->check( $this->resources , $this->catalogues ) ;
-
-        return $property ;
-    }
-
-    /**
-     * Keeps the shape of a property : one media, or a list. The code of a type shows a property as one or the other ;
-     * its `max` cannot make it the other — a property of one media becomes another property.
-     *
-     * @param MediaProperty $current  The property as it is.
-     * @param MediaProperty $property The property as it would be.
-     *
-     * @return void
-     *
-     * @throws MediaPropertyRefusedException When the property would change its shape.
-     */
-    private static function keepShape( MediaProperty $current , MediaProperty $property ) :void
-    {
-        if ( $current->isList() === $property->isList() )
-        {
-            return ;
-        }
-
-        $key = $property->key() ;
-
-        throw new MediaPropertyRefusedException
-        (
-            MediaPropertyRefusal::SHAPE ,
-            $key ,
-            sprintf
-            (
-                $current->isList()
-                    ? 'The property "%s" holds a list of media : its max cannot be 1. To hold one media, make another property.'
-                    : 'The property "%s" holds one media : its max cannot be more than 1. To hold a list, make another property.' ,
-                $key
-            ) ,
-            [ MediaPropertyField::MAX => $property->max ]
-        ) ;
     }
 
     /**

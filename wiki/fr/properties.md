@@ -56,6 +56,23 @@ $photos->isList() ; // true
 | `active` | À `false`, on ne relie plus rien de nouveau |
 | `system` | L'application en a besoin : ni retirée, ni fermée |
 
+### Deux personnes au même moment
+
+Modifier une propriété réécrit toute sa fiche. Exemple : Léa change la taille maximale du logo pendant que Paul change sa largeur minimale. Les deux limites sont gardées, si `MediaProperties` reçoit une transaction :
+
+```php
+$properties = new MediaProperties
+(
+    $model , $resources , $catalogues ,
+    latest : fn() :Catalogues => Catalogues::fromDocuments( $documents->list( [ Arango::QUERY_FIELDS => MediaCatalogues::FIELDS ] ) ) ,
+    atomic : fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias_properties' ] )
+) ;
+```
+
+`latest` relit les catalogues au moment d'écrire (`$documents` est leur modèle). La propriété est ainsi comparée à ce que son catalogue accepte maintenant, même si quelqu'un vient de le modifier. Donnez toujours les deux ensemble.
+
+Sans la transaction, le dernier changement écrit peut annuler l'autre.
+
 ## Écrire et lire
 
 `MediaDocumentsController` écrit le média avec le reste de la fiche. Une seule requête change le nom et le logo :

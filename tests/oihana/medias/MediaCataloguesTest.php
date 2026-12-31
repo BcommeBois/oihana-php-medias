@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias ;
 
+use Closure ;
 use InvalidArgumentException ;
 
 use oihana\files\storage\DiskStorage ;
@@ -18,7 +19,10 @@ use oihana\medias\enums\MediaDuplicates ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\exceptions\MediaCatalogueOrderRefusedException ;
 use oihana\medias\exceptions\MediaCatalogueRefusedException ;
+use oihana\medias\MediaCatalogueProperties ;
 use oihana\medias\MediaCatalogues ;
+use oihana\medias\MediaResource ;
+use oihana\medias\MediaResources ;
 use oihana\medias\MediaTypes ;
 use oihana\medias\Storages ;
 use oihana\models\interfaces\ListModel ;
@@ -39,6 +43,8 @@ use function oihana\files\deleteDirectory ;
 #[CoversClass( MediaCatalogues::class )]
 final class MediaCataloguesTest extends TestCase
 {
+    use ChangesMeanwhile ;
+
     private string $directory ;
 
     private MediaPropertiesModel $model ;
@@ -1094,5 +1100,192 @@ final class MediaCataloguesTest extends TestCase
         $catalogues->update( 'posters' , [ Schema::NAME => 'Posters' ] ) ;
 
         $this->assertSame( [ Vimeo::NAME ] , $this->model->documents[ 'posters' ][ MediaCatalogue::EMBEDS ] , 'a change that sends no site is not held to the list' ) ;
+    }
+
+    /**
+     * The catalogues, where someone else makes a change as the first transaction starts.
+     *
+     * @param Closure(MediaCatalogues):mixed|null $change     The change of someone else.
+     * @param MediaCatalogueProperties|null       $properties The properties that follow the catalogues.
+     */
+    private function shared( ?Closure $change = null , ?MediaCatalogueProperties $properties = null ) :MediaCatalogues
+    {
+        return new MediaCatalogues
+        (
+            $this->model ,
+            $this->records ,
+            new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) ,
+            $properties ,
+            atomic : $this->meanwhile( $change === null ? null : fn() :mixed => $change( $this->catalogues() ) )
+        ) ;
+    }
+
+    /**
+     * @return array<string, array{Closure(MediaCatalogues):mixed, Closure(MediaCatalogues):mixed, array<string, mixed>}>
+     */
+    public static function changesAtTheSameMoment() :array
+    {
+        $archive  = static fn( MediaCatalogues $catalogues ) :mixed => $catalogues->archive( 'posters' ) ;
+        $bytes    = static fn( MediaCatalogues $catalogues ) :mixed => $catalogues->change( 'posters' , [ MediaCatalogue::MAX_BYTES => 2048 ] ) ;
+        $color    = static fn( MediaCatalogues $catalogues ) :mixed => $catalogues->update( 'posters' , [ MediaCatalogue::COLOR => '#112233' ] ) ;
+        $download = static fn( MediaCatalogues $catalogues ) :mixed => $catalogues->secure( 'posters' , [ 'canDownload' => false ] ) ;
+        $password = static fn( MediaCatalogues $catalogues ) :mixed => $catalogues->secure( 'posters' , [ 'passwordRequired' => true ] ) ;
+
+        $colored = [ MediaCatalogue::COLOR => '#112233' ] ;
+
+        return
+        [
+            'a color, the security'        => [ $color    , $download , [ ...$colored , 'canDownload' => false ] ] ,
+            'a color, the archive'         => [ $color    , $archive  , [ ...$colored , Schema::ACTIVE => false ] ] ,
+            'a color, a rule'              => [ $color    , $bytes    , [ ...$colored , MediaCatalogue::MAX_BYTES => 2048 ] ] ,
+            'a rule, the security'         => [ $bytes    , $download , [ MediaCatalogue::MAX_BYTES => 2048 , 'canDownload' => false ] ] ,
+            'two settings of the security' => [ $password , $download , [ 'passwordRequired' => true , 'canDownload' => false ] ] ,
+        ] ;
+    }
+
+    /**
+     * 🔑 A change writes the catalogue whole, read a moment before : it undid what someone else had just written.
+     *
+     * @param Closure(MediaCatalogues):mixed $change   The change.
+     * @param Closure(MediaCatalogues):mixed $other    The change of someone else, just before.
+     * @param array<string, mixed>           $expected What the catalogue holds after both.
+     */
+    #[DataProvider( 'changesAtTheSameMoment' )]
+    public function testTwoChangesMadeAtTheSameMomentAreBothKept( Closure $change , Closure $other , array $expected ) :void
+    {
+        $this->catalogues()->create( 'posters' , self::posters() ) ;
+
+        $this->assertNotNull( $change( $this->shared( $other ) ) ) ;
+
+        $document = $this->model->documents[ 'posters' ] ;
+        $security = $document[ MediaConfig::SECURITY ] ?? [] ;
+        $written  = [ ...$document , ...( is_array( $security ) ? $security : [] ) ] ;
+
+        foreach ( $expected as $name => $value )
+        {
+            $this->assertSame( $value , $written[ $name ] ?? null , (string) $name ) ;
+        }
+
+        $this->assertSame( 1 , $this->transactions ) ;
+    }
+
+    public function testTwoChangesThatDoNotGoTogetherAreNotBothWritten() :void
+    {
+        $this->catalogues()->create( 'posters' , self::posters( [ MediaCatalogue::PUBLIC => true ] ) ) ;
+
+        $catalogues = $this->shared( static fn( MediaCatalogues $others ) :mixed => $others->update( 'posters' , [ MediaCatalogue::PUBLIC => false ] , rules : true ) ) ;
+
+        try
+        {
+            $catalogues->update( 'posters' , [ MediaCatalogue::AUTO_PUBLISH => true ] , rules : true ) ;
+            $this->fail( 'A catalogue that is no longer public cannot publish its files as they enter.' ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            $this->assertStringContainsString( 'must be public' , $exception->getMessage() ) ;
+        }
+
+        $this->assertFalse( $this->model->documents[ 'posters' ][ MediaCatalogue::AUTO_PUBLISH ] ) ;
+        $this->assertNotNull( Catalogues::fromDocuments( $catalogues->all() )->get( 'posters' ) , 'the catalogue is still read' ) ;
+    }
+
+    public function testACatalogueProtectedMeanwhileKeepsItsRules() :void
+    {
+        $this->catalogues()->create( 'posters' , self::posters() ) ;
+
+        $catalogues = $this->shared( static fn( MediaCatalogues $others ) :mixed => $others->protect( 'posters' , true ) ) ;
+        $refusal    = $this->typesRefusal( fn() => $catalogues->update( 'posters' , [ MediaCatalogue::MAX_BYTES => 2048 ] , rules : true ) , MediaCatalogueRefusal::PROTECTED ) ;
+
+        $this->assertSame( 'posters' , $refusal->catalogue ) ;
+        $this->assertSame( 1024 , $this->model->documents[ 'posters' ][ MediaCatalogue::MAX_BYTES ] ) ;
+        $this->assertTrue( $this->model->documents[ 'posters' ][ MediaCatalogue::PROTECTED ] ) ;
+    }
+
+    public function testACatalogueMadeASystemOneMeanwhileIsNotArchived() :void
+    {
+        $this->catalogues()->create( 'posters' , self::posters() ) ;
+
+        $catalogues = $this->shared( static fn( MediaCatalogues $others ) :mixed => $others->system( 'posters' , true ) ) ;
+
+        $this->typesRefusal( fn() => $catalogues->archive( 'posters' ) , MediaCatalogueRefusal::SYSTEM ) ;
+        $this->assertTrue( $this->model->documents[ 'posters' ][ Schema::ACTIVE ] ) ;
+    }
+
+    public function testACatalogueMadeMeanwhileIsNotMadeTwice() :void
+    {
+        $catalogues = $this->shared( static fn( MediaCatalogues $others ) :mixed => $others->create( 'posters' , self::posters() , 'u1' ) ) ;
+
+        $this->assertNull( $catalogues->create( 'posters' , self::posters( [ MediaCatalogue::MAX_BYTES => 2048 ] ) , 'u2' ) ) ;
+        $this->assertSame( 'u1' , $this->model->documents[ 'posters' ][ Schema::AUTHOR ] ) ;
+        $this->assertSame( 1024 , $this->model->documents[ 'posters' ][ MediaCatalogue::MAX_BYTES ] ) ;
+    }
+
+    public function testTwoCataloguesRestoredAtTheSameMomentDoNotShareTheirRank() :void
+    {
+        $this->ranked()->archive( 'logos' ) ;
+
+        $this->shared( static fn( MediaCatalogues $others ) :mixed => $others->restore( 'archives' ) )->restore( 'logos' ) ;
+
+        $this->assertSame( [ 'photos' => 1 , 'documents' => 2 , 'logos' => 4 , 'archives' => 3 ] , $this->orders() ) ;
+    }
+
+    public function testAnOrderIsRefusedWhenACatalogueIsArchivedMeanwhile() :void
+    {
+        $this->ranked() ;
+
+        $before     = $this->orders() ;
+        $catalogues = $this->shared( static fn( MediaCatalogues $others ) :mixed => $others->archive( 'logos' ) ) ;
+
+        try
+        {
+            $catalogues->order( [ 'logos' , 'photos' , 'documents' ] ) ;
+            $this->fail( 'The order must be refused.' ) ;
+        }
+        catch ( MediaCatalogueOrderRefusedException $exception )
+        {
+            $this->assertSame( [ 'archived' => [ 'logos' ] ] , $exception->keys() ) ;
+        }
+
+        $this->assertSame( $before , $this->orders() ) ;
+        $this->assertCount( 2 , $this->shared()->order( [ 'documents' , 'photos' ] ) , 'the documents written are given back' ) ;
+    }
+
+    /**
+     * 🔑 The properties are read in the transaction : one that asks more than the catalogue is about to take refuses the change.
+     */
+    public function testAPropertyChangedMeanwhileIsNotLeftAskingMoreThanItsCatalogueTakes() :void
+    {
+        $properties = new MediaPropertiesModel() ;
+        $follow     = new MediaCatalogueProperties( $properties , new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) ) ;
+        $property   = [ Schema::_KEY => 'shops.logo' , 'resource' => 'shops' , 'name' => 'logo' , 'catalogues' => [ 'posters' ] ] ;
+
+        $properties->documents[ 'shops.logo' ] = [ ...$property , 'maxBytes' => 256 ] ;
+
+        $this->catalogues()->create( 'posters' , self::posters() ) ;
+
+        $ask     = static function() use ( $properties ) :void { $properties->documents[ 'shops.logo' ][ 'maxBytes' ] = 1024 ; } ;
+        $refusal = $this->typesRefusal( fn() => $this->shared( $ask , $follow )->update( 'posters' , [ MediaCatalogue::MAX_BYTES => 512 ] , rules : true ) , MediaCatalogueRefusal::PROPERTIES ) ;
+
+        $this->assertSame( [ 'shops.logo' ] , $refusal->properties ) ;
+        $this->assertSame( 1024 , $this->model->documents[ 'posters' ][ MediaCatalogue::MAX_BYTES ] ) ;
+
+        $narrowed = [] ;
+
+        $this->assertNotNull( $this->shared( null , $follow )->change( 'posters' , [ MediaCatalogue::MAX_BYTES => 512 ] , true , $narrowed ) ) ;
+        $this->assertSame( [ 'shops.logo' ] , array_keys( $narrowed ) , 'the properties narrowed are told' ) ;
+        $this->assertSame( 512 , $properties->documents[ 'shops.logo' ][ 'maxBytes' ] ) ;
+        $this->assertSame( 2 , $this->transactions , 'the catalogue and its properties are written in one' ) ;
+    }
+
+    public function testAnImportThatWritesRunsInOneTransactionAndADryRunInNone() :void
+    {
+        $documents  = [ [ Schema::_KEY => 'posters' , ...self::posters() ] , [ Schema::_KEY => 'logos' , ...self::posters() ] ] ;
+        $catalogues = $this->shared( static fn( MediaCatalogues $others ) :mixed => $others->create( 'posters' , self::posters() ) ) ;
+
+        $this->assertSame( [ 'posters' => MediaCatalogueChange::CREATED , 'logos' => MediaCatalogueChange::CREATED ] , $catalogues->import( $documents ) ) ;
+        $this->assertSame( 0 , $this->transactions ) ;
+
+        $this->assertSame( [ 'posters' => MediaCatalogueChange::UNCHANGED , 'logos' => MediaCatalogueChange::CREATED ] , $catalogues->import( $documents , true ) , 'one made meanwhile is seen' ) ;
+        $this->assertSame( 1 , $this->transactions ) ;
     }
 }

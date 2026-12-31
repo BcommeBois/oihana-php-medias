@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias ;
 
+use Closure ;
 use InvalidArgumentException ;
 
 use oihana\medias\Catalogue ;
@@ -34,6 +35,8 @@ use PHPUnit\Framework\TestCase ;
 #[CoversClass( MediaProperties::class )]
 final class MediaPropertiesTest extends TestCase
 {
+    use ChangesMeanwhile ;
+
     private MediaPropertiesModel $model ;
 
     private MediaProperties $properties ;
@@ -427,5 +430,103 @@ final class MediaPropertiesTest extends TestCase
         $model->expects( $this->never() )->method( 'update' ) ;
 
         $this->assertNull( new MediaProperties( $model , new MediaResources() , new Catalogues( [] ) )->system( 'shops.plan' , true ) ) ;
+    }
+
+    /**
+     * The properties, where someone else makes a change as the first transaction starts.
+     *
+     * @param Closure(MediaProperties):mixed $change The change of someone else.
+     */
+    private function shared( Closure $change ) :MediaProperties
+    {
+        return new MediaProperties
+        (
+            $this->model ,
+            new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) ,
+            new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 2097152 , maxPixels : 1000000 ) ] ) ,
+            atomic : $this->meanwhile( fn() :mixed => $change( $this->properties ) )
+        ) ;
+    }
+
+    /**
+     * 🔑 A change writes the property whole, read a moment before : it undid what someone else had just written.
+     */
+    public function testTwoChangesMadeAtTheSameMomentAreBothKept() :void
+    {
+        $this->properties->create( self::photos() ) ;
+
+        $properties = $this->shared( static fn( MediaProperties $others ) :mixed => $others->change( 'shops.photos' , [ 'maxBytes' => 1048576 , 'required' => true ] ) ) ;
+
+        $this->assertNotNull( $properties->change( 'shops.photos' , [ 'minWidth' => 640 ] ) ) ;
+
+        $document = $this->model->documents[ 'shops.photos' ] ;
+
+        $this->assertSame( 640     , $document[ 'minWidth' ] ) ;
+        $this->assertSame( 1048576 , $document[ 'maxBytes' ] ) ;
+        $this->assertTrue( $document[ 'required' ] ) ;
+        $this->assertSame( 1 , $this->transactions ) ;
+    }
+
+    /**
+     * 🔑 A change that waits for the one of a catalogue is checked against what the catalogue takes once it changed.
+     */
+    public function testACatalogueNarrowedMeanwhileRefusesAPropertyThatAsksMore() :void
+    {
+        $this->properties->create( self::photos() ) ;
+
+        $register   = static fn( int $maxBytes ) :Catalogues => new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , $maxBytes , maxPixels : 1000000 ) ] ) ;
+        $now        = $register( 2097152 ) ;
+        $before     = $this->model->documents ;
+        $properties = new MediaProperties
+        (
+            $this->model ,
+            new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) ,
+            $now ,
+            function() use ( &$now ) :Catalogues { return $now ; } ,
+            $this->meanwhile( function() use ( &$now , $register ) :void { $now = $register( 1024 ) ; } )
+        ) ;
+
+        $writings =
+        [
+            'a change'  => static fn() :mixed => $properties->change( 'shops.photos' , [ 'maxBytes' => 1048576 ] ) ,
+            'a new one' => static fn() :mixed => $properties->create( [ ...self::photos() , 'name' => 'plans' , 'maxBytes' => 1048576 ] ) ,
+            'an import' => static fn() :mixed => $properties->import( [ [ ...self::photos() , 'maxBytes' => 1048576 ] ] , true ) ,
+        ] ;
+
+        foreach ( $writings as $name => $write )
+        {
+            try
+            {
+                $write() ;
+                $this->fail( $name . ' asks more than the catalogue takes now' ) ;
+            }
+            catch ( MediaPropertyRefusedException $exception )
+            {
+                $this->assertSame( MediaPropertyRefusal::MAX_BYTES , $exception->reason , $name ) ;
+            }
+        }
+
+        $this->assertSame( $before , $this->model->documents ) ;
+        $this->assertNotNull( $properties->change( 'shops.photos' , [ 'maxBytes' => 512 ] ) ) ;
+    }
+
+    public function testAPropertyMadeMeanwhileIsNotMadeTwice() :void
+    {
+        $properties = $this->shared( static fn( MediaProperties $others ) :mixed => $others->create( self::photos() , 'u1' ) ) ;
+
+        $this->assertNull( $properties->create( [ ...self::photos() , 'max' => 3 ] , 'u2' ) ) ;
+        $this->assertSame( 12 , $this->model->documents[ 'shops.photos' ][ 'max' ] ) ;
+        $this->assertSame( 'u1' , $this->model->documents[ 'shops.photos' ][ 'author' ] ) ;
+    }
+
+    public function testAnImportThatWritesRunsInOneTransactionAndADryRunInNone() :void
+    {
+        $properties = $this->shared( static fn( MediaProperties $others ) :mixed => $others->create( self::photos() ) ) ;
+
+        $this->assertSame( [ 'shops.photos' => MediaPropertyChange::CREATED ] , $properties->import( [ self::photos() ] ) ) ;
+        $this->assertSame( 0 , $this->transactions ) ;
+
+        $this->assertSame( [ 'shops.photos' => MediaPropertyChange::UNCHANGED ] , $properties->import( [ self::photos() ] , true ) , 'one made meanwhile is seen' ) ;
+        $this->assertSame( 1 , $this->transactions ) ;
     }
 }

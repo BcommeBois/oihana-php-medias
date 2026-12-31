@@ -211,6 +211,24 @@ fit    = "cover"
 
 > A rule that changes never breaks what exists : a media its catalogue would no longer take can still be read, and keeps its links. The rule applies to what comes next. `GET /medias?admitted=false` lists these media.
 
+### Two people at the same moment
+
+Changing a catalogue writes its whole record again. Example : Paul forbids the download in “Posters” while Lea changes its colour. Both changes are kept.
+
+Two changes that do not go together are not both written. Example : Lea asks for the files to be published as soon as they are sent, and Paul makes the catalogue not public. The first one is made, the second is refused (`422`), because such a catalogue must be public.
+
+For this, `MediaCatalogues` receives a transaction, which reserves the collection of the catalogues and the one of the properties :
+
+```php
+$catalogues = new MediaCatalogues
+(
+    $model , $medias , $storages , $properties ,
+    atomic : fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias_catalogues' , 'medias_properties' ] )
+) ;
+```
+
+Without it, the last change written may undo the other.
+
 ## The curve of a catalogue
 
 The [doctor](commands.md#the-doctor) measures every catalogue when it runs. `MediaCataloguesController::history()` gives these measures, and `MediaStoragesController::history()` those of a storage :

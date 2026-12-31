@@ -56,6 +56,23 @@ $photos->isList() ; // true
 | `active` | When `false`, nothing new is linked |
 | `system` | The application needs it : neither removed nor closed |
 
+### Two people at the same moment
+
+Changing a property writes its whole record again. Example : Lea changes the largest size of the logo while Paul changes its smallest width. Both limits are kept, when `MediaProperties` receives a transaction :
+
+```php
+$properties = new MediaProperties
+(
+    $model , $resources , $catalogues ,
+    latest : fn() :Catalogues => Catalogues::fromDocuments( $documents->list( [ Arango::QUERY_FIELDS => MediaCatalogues::FIELDS ] ) ) ,
+    atomic : fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias_properties' ] )
+) ;
+```
+
+`latest` reads the catalogues again at the time of writing (`$documents` is their model). The property is thus compared with what its catalogue takes now, even if someone has just changed it. Always give both together.
+
+Without the transaction, the last change written may undo the other.
+
 ## Write and read
 
 `MediaDocumentsController` writes the media with the rest of the record. A single request changes the name and the logo :

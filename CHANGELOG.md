@@ -119,6 +119,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-31 — Two people who change a catalogue at the same moment no longer undo each other's change. A change writes the catalogue
+  whole, read a moment before : a new color could bring back the download someone had just forbidden, or open a catalogue just
+  archived, and both were told it was done. The properties of media had the same defect.
+  - **`MediaCatalogues` takes a transaction as its last parameter, `atomic`**, which holds the collections of the catalogues and of
+    the properties. Reading, checking and writing are in it. Two changes that go together are both kept ; of two that do not, as
+    `autoPublish` and a catalogue made not public, the second one is refused with the usual message.
+  - Two catalogues opened again at once no longer have the same rank, and a key asked for twice at once is told taken.
+  - **`MediaProperties` takes `atomic` too**, which holds the collection of the properties, and `latest`, which reads the catalogues
+    as they are now : a property is checked against them when it is written. Both are given together.
+  - An import that writes runs in one transaction, all or none. A dry run has none.
+  - Without a transaction, nothing changes.
 - 2026-12-31 — Two people who change the folders at the same moment no longer break their rules. A rule was checked first, the folder
   written after : two folders each moved into the other were in no list any more, a place could hold two folders of the same name, and
   a media could be filed in a folder just removed.
