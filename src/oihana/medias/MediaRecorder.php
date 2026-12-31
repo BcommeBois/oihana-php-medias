@@ -97,6 +97,11 @@ use function oihana\medias\helpers\mediaPhotoFields ;
  * a record without a file would be a loss. The record is written once, with all it holds : a base that goes away leaves
  * no record that lacks a part. The file given is neither moved nor removed : the caller created it, the caller removes it.
  *
+ * A file takes time to enter, and the same one may be sent twice meanwhile. With a transaction ({@see self::__construct()},
+ * `$atomic`), the rule `duplicates` is applied once more just before the record is written, and nobody writes in between :
+ * the second sending gets the record of the first, or is refused, as if it came later. The antivirus, the conversion and the
+ * storage stay out of the transaction, so that a long sending keeps nobody waiting.
+ *
  * ```php
  * $media = $recorder->record
  * (
@@ -132,6 +137,13 @@ final class MediaRecorder
      * @param MediaThumbnailer|null  $thumbnailer Keeps the picture sent with a file that is not an image ; null for one made
      *                                           of the storages, the types and the alerter given here.
      * @param MediaFileExaminer|null $examiner   Has the antivirus examine a file ; null examines none.
+     * @param (Closure(Closure():mixed):mixed)|null $atomic Runs a work in one transaction, all or none, and returns what the
+     *                                           work returns. It holds the records for itself (`exclusive`) ; null has none :
+     *                                           the same file sent twice at the same moment may get two records.
+     *
+     * ```php
+     * fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias' ] )
+     * ```
      *
      * @throws InvalidArgumentException When the timezone is not one PHP knows.
      */
@@ -145,7 +157,8 @@ final class MediaRecorder
         private readonly ?MediaRoomAlerter     $alerter     = null ,
         private readonly MediaTypes            $types       = new MediaTypes() ,
         ?MediaThumbnailer                      $thumbnailer = null ,
-        private readonly ?MediaFileExaminer    $examiner    = null
+        private readonly ?MediaFileExaminer    $examiner    = null ,
+        private readonly ?Closure              $atomic      = null
     )
     {
         $timezone ??= date_default_timezone_get() ;
@@ -463,7 +476,7 @@ final class MediaRecorder
                 $record[ MediaProp::PUBLISHED_BY ] = null ;
             }
 
-            return $this->model->insert( [ Arango::DOC => $record ] ) ;
+            return $this->insert( $rules , $entry->sha256 , $record , $reusable , $reused ) ;
         }
         finally
         {
@@ -675,6 +688,66 @@ final class MediaRecorder
     }
 
     /**
+     * Applies the rule `duplicates` of a catalogue to a file.
+     *
+     * @param Catalogue                 $rules    The catalogue.
+     * @param string                    $sha256   The hash of the file.
+     * @param mixed                     $closedIn The key of the closed folder the file enters ; null for none.
+     * @param Closure(string):bool|null $reusable Whether the rule `reuse` may return the record of a key ; null for any.
+     *
+     * @return object|null The record the rule `reuse` returns ; null when the file gets a new one.
+     *
+     * @throws MediaRejectedException When the catalogue refuses the duplicates, and holds the file.
+     */
+    private function duplicate( Catalogue $rules , string $sha256 , mixed $closedIn , ?Closure $reusable ) :?object
+    {
+        if ( $rules->duplicates === MediaDuplicates::ALLOW )
+        {
+            return null ;
+        }
+
+        $refused  = $rules->duplicates === MediaDuplicates::REFUSE ;
+        $existing = $this->existing( $rules->key , $sha256 , $closedIn , $refused ? null : $reusable ) ;
+
+        if ( $refused && $existing !== null )
+        {
+            throw new MediaRejectedException( MediaRejection::DUPLICATE , $rules->key , sprintf( 'The catalogue "%s" already holds this file.' , $rules->key ) ) ;
+        }
+
+        return $existing ;
+    }
+
+    /**
+     * Writes a record, once the rule `duplicates` of its catalogue is applied again, in one transaction : the same file may have
+     * entered since it was checked. Without a transaction, or for a catalogue that allows the duplicates, it is written as it is.
+     *
+     * @param Catalogue                 $rules    The catalogue.
+     * @param string                    $sha256   The hash of the file.
+     * @param array<mixed>              $record   The record.
+     * @param Closure(string):bool|null $reusable Whether the rule `reuse` may return the record of a key ; null for any.
+     * @param bool                      $reused   Set to `true` when the record of the file is returned in place of this one.
+     *
+     * @return mixed The record written, or the one that entered meanwhile.
+     *
+     * @throws MediaRejectedException When the file entered meanwhile and the catalogue refuses the duplicates.
+     */
+    private function insert( Catalogue $rules , string $sha256 , array $record , ?Closure $reusable , bool &$reused ) :mixed
+    {
+        if ( $this->atomic === null || $rules->duplicates === MediaDuplicates::ALLOW )
+        {
+            return $this->model->insert( [ Arango::DOC => $record ] ) ;
+        }
+
+        return ( $this->atomic )( function() use ( $record , $reusable , &$reused , $rules , $sha256 ) :mixed
+        {
+            $existing = $this->duplicate( $rules , $sha256 , $record[ MediaProp::CLOSED_IN ] ?? null , $reusable ) ;
+            $reused   = $existing !== null ;
+
+            return $existing ?? $this->model->insert( [ Arango::DOC => $record ] ) ;
+        } ) ;
+    }
+
+    /**
      * Runs the checks of the way in that ask nothing of the room, and tells what is read of the file. Nothing is stored.
      *
      * @param Catalogue                 $rules     The catalogue.
@@ -765,27 +838,9 @@ final class MediaRecorder
 
         $sha256 = fileChecksum( $file ) ;
 
-        if ( $rules->duplicates !== MediaDuplicates::ALLOW )
-        {
-            $existing = $this->existing( $rules->key , $sha256 , $closedIn , $rules->duplicates === MediaDuplicates::REUSE ? $reusable : null ) ;
+        $existing = $this->duplicate( $rules , $sha256 , $closedIn , $reusable ) ;
 
-            if ( $existing !== null )
-            {
-                if ( $rules->duplicates === MediaDuplicates::REFUSE )
-                {
-                    throw new MediaRejectedException
-                    (
-                        MediaRejection::DUPLICATE ,
-                        $rules->key ,
-                        sprintf( 'The catalogue "%s" already holds this file.' , $rules->key )
-                    ) ;
-                }
-
-                return new MediaEntry( $mimeType , $size , $sha256 , $dimensions , $existing , $conversion?->from ) ;
-            }
-        }
-
-        return new MediaEntry( $mimeType , $size , $sha256 , $dimensions , from : $conversion?->from ) ;
+        return new MediaEntry( $mimeType , $size , $sha256 , $dimensions , $existing , $conversion?->from ) ;
     }
 
     /**

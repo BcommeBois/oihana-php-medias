@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias ;
 
+use Closure ;
 use Imagick ;
 use ImagickPixel ;
 use InvalidArgumentException ;
@@ -51,6 +52,8 @@ use function oihana\medias\helpers\mediaTrashCondition ;
 #[CoversClass( MediaRecorder::class )]
 final class MediaRecorderTest extends TestCase
 {
+    use ChangesMeanwhile ;
+
     use MediaTracksTrait ;
 
     /**
@@ -87,9 +90,11 @@ final class MediaRecorderTest extends TestCase
 
     /**
      * The way in, with three catalogues — posters (images), datasheets (PDF and SVG), logos (refuses duplicates) —
-     * and one storage on a disk.
+     * and one storage on a disk ; `$atomic` runs the last check and the writing, with {@see ChangesMeanwhile::meanwhile()}.
+     *
+     * @param Closure(Closure():mixed):mixed|null $atomic
      */
-    private function recorder( string $duplicates = MediaDuplicates::ALLOW ) :MediaRecorder
+    private function recorder( string $duplicates = MediaDuplicates::ALLOW , ?Closure $atomic = null ) :MediaRecorder
     {
         return new MediaRecorder
         (
@@ -101,7 +106,8 @@ final class MediaRecorderTest extends TestCase
             ]) ,
             new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ,
             $this->model ,
-            fn() => self::NOW
+            fn() => self::NOW ,
+            atomic : $atomic
         ) ;
     }
 
@@ -872,6 +878,85 @@ final class MediaRecorderTest extends TestCase
             $this->assertCount( 1 , $this->model->records ) ;
             throw $exception ;
         }
+    }
+
+    /**
+     * Someone else sends the same file, and their record is written just before the one of the test.
+     *
+     * @return Closure(Closure():mixed):mixed
+     */
+    private function sentMeanwhile( string $file ) :Closure
+    {
+        return $this->meanwhile( fn() :mixed => $this->recorder()->record( 'posters' , $file , MediaProvenance::UPLOADED , [ Schema::NAME => 'First' ] ) ) ;
+    }
+
+    public function testTheSameFileSentTwiceAtOnceGetsOneRecord() :void
+    {
+        $file   = $this->png() ;
+        $reused = false ;
+        $media  = $this->recorder( MediaDuplicates::REUSE , $this->sentMeanwhile( $file ) )->record( 'posters' , $file , MediaProvenance::UPLOADED , [ Schema::NAME => 'Second' ] , reused : $reused ) ;
+
+        $this->assertIsObject( $media ) ;
+        $this->assertSame( 'First' , $media->name ) ;
+        $this->assertTrue( $reused ) ;
+        $this->assertCount( 1 , $this->model->records ) ;
+        $this->assertFileExists( $this->root . '/' . hashPath( self::hash( $file ) ) ) ;
+        $this->assertSame( 1 , $this->transactions ) ;
+    }
+
+    public function testTheSameFileSentTwiceAtOnceIsRefusedWhereTheDuplicatesAre() :void
+    {
+        $file = $this->png() ;
+
+        try
+        {
+            $this->recorder( MediaDuplicates::REFUSE , $this->sentMeanwhile( $file ) )->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+            $this->fail( 'A duplicate is refused.' ) ;
+        }
+        catch ( MediaRejectedException $exception )
+        {
+            $this->assertSame( MediaRejection::DUPLICATE , $exception->reason ) ;
+        }
+
+        $this->assertCount( 1 , $this->model->records ) ;
+        $this->assertFileExists( $this->root . '/' . hashPath( self::hash( $file ) ) , 'the record of the first holds it' ) ;
+    }
+
+    /**
+     * A record the caller does not read, or one of a closed folder, is not told, even when it enters at the same moment.
+     */
+    public function testARecordThatEntersMeanwhileIsReusedOnlyWhenItMayBe() :void
+    {
+        $file   = $this->png() ;
+        $reused = true ;
+
+        $this->recorder( MediaDuplicates::REUSE , $this->sentMeanwhile( $file ) )->record( 'posters' , $file , MediaProvenance::UPLOADED , reused : $reused , reusable : static fn( string $key ) :bool => false ) ;
+
+        $this->assertFalse( $reused ) ;
+        $this->assertCount( 2 , $this->model->records ) ;
+
+        $this->model->records = [] ;
+
+        $this->recorder( MediaDuplicates::REUSE , $this->sentMeanwhile( $file ) )->record( 'posters' , $file , MediaProvenance::UPLOADED , [ MediaProp::CLOSED_IN => '100' ] , reused : $reused ) ;
+
+        $this->assertFalse( $reused ) ;
+        $this->assertCount( 2 , $this->model->records ) ;
+    }
+
+    public function testACatalogueThatAllowsTheDuplicatesNeedsNoTransaction() :void
+    {
+        $this->recorder( MediaDuplicates::ALLOW , $this->meanwhile() )->record( 'posters' , $this->png() , MediaProvenance::UPLOADED ) ;
+
+        $this->assertSame( 0 , $this->transactions ) ;
+        $this->assertSame( [] , $this->model->lists ) ;
+        $this->assertCount( 1 , $this->model->records ) ;
+    }
+
+    public function testWithoutATransactionADuplicateIsLookedForOnce() :void
+    {
+        $this->recorder( MediaDuplicates::REUSE )->record( 'posters' , $this->png() , MediaProvenance::UPLOADED ) ;
+
+        $this->assertCount( 1 , $this->model->lists ) ;
     }
 
     public function testADuplicateIsLookedForInItsCatalogueByItsHash() :void

@@ -58,6 +58,10 @@ use function oihana\medias\helpers\mediaFormat ;
  * name of the site and the identifier of the media there. It has no type of file, no size and no hash. With a picture, the
  * record names it in `companions`, and its storage — the one of the catalogue — in `storage` ; without one, neither.
  *
+ * A site takes time to answer, and the same address may be sent twice meanwhile. With a transaction ({@see
+ * self::__construct()}, `$atomic`), the rule `duplicates` is applied once more just before the record is written, and nobody
+ * writes in between, as {@see MediaRecorder} does for a file.
+ *
  * ```php
  * $media = $recorder->record
  * (
@@ -85,6 +89,8 @@ final class MediaEmbedRecorder
      * @param MediaEmbedReader       $reader      Asks a site what it tells of a media.
      * @param callable():string|null $clock       Returns the current date, as `now()` writes it ; `now()` when null.
      * @param MediaThumbnailer|null  $thumbnailer Keeps the picture sent with an address ; null : none may be sent.
+     * @param (Closure(Closure():mixed):mixed)|null $atomic Runs a work in one transaction, the one of {@see MediaRecorder} ; null
+     *                                            has none : the same address sent twice at the same moment may get two records.
      */
     public function __construct
     (
@@ -93,7 +99,8 @@ final class MediaEmbedRecorder
         private readonly MediaEmbeds           $embeds      = new MediaEmbeds() ,
         private readonly MediaEmbedReader      $reader      = new MediaEmbedReader() ,
         ?callable                              $clock       = null ,
-        private readonly ?MediaThumbnailer     $thumbnailer = null
+        private readonly ?MediaThumbnailer     $thumbnailer = null ,
+        private readonly ?Closure              $atomic      = null
     )
     {
         $this->clock = $clock ;
@@ -218,25 +225,24 @@ final class MediaEmbedRecorder
         $kind  = [ Schema::ADDITIONAL_TYPE => $embed->service->additionalType ] ;
         $shown = $thumbnail === null ? [] : $this->keep( $rules , $thumbnail ) ;
 
-        return $this->model->insert
-        ([
-            Arango::DOC =>
-            [
-                Schema::NAME => $told->title ?? $embed->label() ,
-                ...( $told->author   === null ? [] : [ Schema::CREDIT_TEXT => $told->author   ] ) ,
-                ...( $told->duration === null ? [] : [ Schema::DURATION    => $told->duration ] ) ,
-                ...$fields ,
-                ...( $facts?->of( mediaFormat( (object) $kind ) ) ?? [] ) ,
-                ...$kind ,
-                ...$shown ,
-                MediaProp::CATALOGUE  => $catalogue ,
-                MediaProp::NATURE     => MediaNature::EMBEDDED ,
-                MediaProp::PROVENANCE => $provenance ,
-                MediaProp::SOURCE     => [ MediaSource::NAME => $embed->service->name , MediaSource::IDENTIFIER => $embed->identifier ] ,
-                Schema::EMBED_URL     => $embed->page ,
-                Schema::UPLOAD_DATE   => $this->clock !== null ? ( $this->clock )() : now() ,
-            ] ,
-        ]) ;
+        $record =
+        [
+            Schema::NAME => $told->title ?? $embed->label() ,
+            ...( $told->author   === null ? [] : [ Schema::CREDIT_TEXT => $told->author   ] ) ,
+            ...( $told->duration === null ? [] : [ Schema::DURATION    => $told->duration ] ) ,
+            ...$fields ,
+            ...( $facts?->of( mediaFormat( (object) $kind ) ) ?? [] ) ,
+            ...$kind ,
+            ...$shown ,
+            MediaProp::CATALOGUE  => $catalogue ,
+            MediaProp::NATURE     => MediaNature::EMBEDDED ,
+            MediaProp::PROVENANCE => $provenance ,
+            MediaProp::SOURCE     => [ MediaSource::NAME => $embed->service->name , MediaSource::IDENTIFIER => $embed->identifier ] ,
+            Schema::EMBED_URL     => $embed->page ,
+            Schema::UPLOAD_DATE   => $this->clock !== null ? ( $this->clock )() : now() ,
+        ] ;
+
+        return $this->insert( $rules , $embed , $record , $reusable , $reused ) ;
     }
 
     /**
@@ -259,6 +265,37 @@ final class MediaEmbedRecorder
             equal( key( [ MediaProp::SOURCE , MediaSource::NAME       ] , AQL::DOC ) , aqlBind( $site       , $binds , self::BIND_SITE       ) ) ,
             equal( key( [ MediaProp::SOURCE , MediaSource::IDENTIFIER ] , AQL::DOC ) , aqlBind( $identifier , $binds , self::BIND_IDENTIFIER ) ) ,
         ] ;
+    }
+
+    /**
+     * Applies the rule `duplicates` of a catalogue to a media of another site.
+     *
+     * @param Catalogue                 $rules    The catalogue.
+     * @param MediaEmbed                $embed    The media.
+     * @param mixed                     $closedIn The key of the closed folder the media enters ; null for none.
+     * @param Closure(string):bool|null $reusable Whether the rule `reuse` may return the record of a key ; null for any.
+     *
+     * @return object|null The record the rule `reuse` returns ; null when the media gets a new one.
+     *
+     * @throws BindException
+     * @throws MediaRejectedException When the catalogue refuses the duplicates, and holds the media.
+     */
+    private function duplicate( Catalogue $rules , MediaEmbed $embed , mixed $closedIn , ?Closure $reusable ) :?object
+    {
+        if ( $rules->duplicates === MediaDuplicates::ALLOW )
+        {
+            return null ;
+        }
+
+        $refused  = $rules->duplicates === MediaDuplicates::REFUSE ;
+        $existing = $this->existing( $rules->key , $embed , $closedIn , $refused ? null : $reusable ) ;
+
+        if ( $refused && $existing !== null )
+        {
+            throw new MediaRejectedException( MediaRejection::DUPLICATE , $rules->key , sprintf( 'The catalogue "%s" already holds the media %s.' , $rules->key , $embed->label() ) ) ;
+        }
+
+        return $existing ;
     }
 
     /**
@@ -323,6 +360,37 @@ final class MediaEmbedRecorder
     }
 
     /**
+     * Writes a record, once the rule `duplicates` of its catalogue is applied again, in one transaction : the same media may have
+     * entered since it was checked. Without a transaction, or for a catalogue that allows the duplicates, it is written as it is.
+     *
+     * @param Catalogue                 $rules    The catalogue.
+     * @param MediaEmbed                $embed    The media.
+     * @param array<mixed>              $record   The record.
+     * @param Closure(string):bool|null $reusable Whether the rule `reuse` may return the record of a key ; null for any.
+     * @param bool                      $reused   Set to `true` when the record of the media is returned in place of this one.
+     *
+     * @return mixed The record written, or the one that entered meanwhile.
+     *
+     * @throws BindException
+     * @throws MediaRejectedException When the media entered meanwhile and the catalogue refuses the duplicates.
+     */
+    private function insert( Catalogue $rules , MediaEmbed $embed , array $record , ?Closure $reusable , bool &$reused ) :mixed
+    {
+        if ( $this->atomic === null || $rules->duplicates === MediaDuplicates::ALLOW )
+        {
+            return $this->model->insert( [ Arango::DOC => $record ] ) ;
+        }
+
+        return ( $this->atomic )( function() use ( $embed , $record , $reusable , &$reused , $rules ) :mixed
+        {
+            $existing = $this->duplicate( $rules , $embed , $record[ MediaProp::CLOSED_IN ] ?? null , $reusable ) ;
+            $reused   = $existing !== null ;
+
+            return $existing ?? $this->model->insert( [ Arango::DOC => $record ] ) ;
+        } ) ;
+    }
+
+    /**
      * Runs the checks of the way in, but those of the picture, and asks the site what it tells of the media. Nothing is
      * written.
      *
@@ -339,26 +407,12 @@ final class MediaEmbedRecorder
      */
     private function inspect( Catalogue $rules , string $address , mixed $closedIn = null , ?Closure $reusable = null ) :array
     {
-        $embed = $this->embedOf( $rules , $address ) ;
+        $embed    = $this->embedOf( $rules , $address ) ;
+        $existing = $this->duplicate( $rules , $embed , $closedIn , $reusable ) ;
 
-        if ( $rules->duplicates !== MediaDuplicates::ALLOW )
+        if ( $existing !== null )
         {
-            $existing = $this->existing( $rules->key , $embed , $closedIn , $rules->duplicates === MediaDuplicates::REUSE ? $reusable : null ) ;
-
-            if ( $existing !== null )
-            {
-                if ( $rules->duplicates === MediaDuplicates::REFUSE )
-                {
-                    throw new MediaRejectedException
-                    (
-                        MediaRejection::DUPLICATE ,
-                        $rules->key ,
-                        sprintf( 'The catalogue "%s" already holds the media %s.' , $rules->key , $embed->label() )
-                    ) ;
-                }
-
-                return [ $embed , new MediaEmbedFacts() , $existing ] ;
-            }
+            return [ $embed , new MediaEmbedFacts() , $existing ] ;
         }
 
         try

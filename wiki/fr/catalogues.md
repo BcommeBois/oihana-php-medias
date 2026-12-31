@@ -178,6 +178,26 @@ Le fichier donné n'est ni déplacé ni supprimé : c'est à l'appelant de netto
 
 Les raisons d'un refus sont les constantes de `oihana\medias\enums\MediaRejection`.
 
+### Le même fichier envoyé deux fois au même moment
+
+Exemple : Léa et Paul envoient le même « plan.pdf » au même moment, dans un catalogue réglé sur `reuse`. Il n'y a qu'une seule fiche : le second envoi reçoit celle du premier. Avec `refuse`, le second envoi est refusé (`duplicate`). Un double clic de la même personne donne le même résultat.
+
+Pour cela, `MediaRecorder` reçoit une transaction, qui réserve la collection des médias :
+
+```php
+$recorder = new MediaRecorder
+(
+    $catalogues , $storages , $model ,
+    atomic : fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias' ] )
+) ;
+```
+
+La règle des doublons y est appliquée une seconde fois, juste avant d'écrire la fiche. L'antivirus, la conversion et le rangement du fichier restent en dehors : un long envoi ne fait attendre personne. `MediaEmbedRecorder` reçoit la même transaction, pour l'adresse d'une vidéo.
+
+N'appelez jamais `record()` dans une transaction qui réserve déjà cette collection : la seconde attendrait la première sans fin.
+
+Sans transaction, deux envois simultanés peuvent écrire deux fiches.
+
 ## Les types connus
 
 `MediaTypes` tient la liste des types que la médiathèque sait servir : images, documents, sons, vidéos, et archives ZIP. Une application peut la réduire (`types`) ou l'étendre (`extraTypes`). Une page HTML, un script, un programme ou un document avec des macros ne peuvent jamais y entrer.

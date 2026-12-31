@@ -178,6 +178,26 @@ The file given is neither moved nor removed : the caller cleans its own temporar
 
 The reasons of a refusal are the constants of `oihana\medias\enums\MediaRejection`.
 
+### The same file sent twice at the same moment
+
+Example : Lea and Paul send the same “plan.pdf” at the same moment, to a catalogue set to `reuse`. There is a single record : the second sending gets the one of the first. With `refuse`, the second sending is refused (`duplicate`). A double click of the same person gives the same result.
+
+For this, `MediaRecorder` receives a transaction, which reserves the collection of the media :
+
+```php
+$recorder = new MediaRecorder
+(
+    $catalogues , $storages , $model ,
+    atomic : fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias' ] )
+) ;
+```
+
+The rule of the duplicates is applied a second time in it, just before the record is written. The antivirus, the conversion and the storage of the file stay outside : a long sending keeps nobody waiting. `MediaEmbedRecorder` receives the same transaction, for the address of a video.
+
+Never call `record()` in a transaction that already reserves this collection : the second one would wait for the first, without end.
+
+Without a transaction, two simultaneous sendings may write two records.
+
 ## The known types
 
 `MediaTypes` holds the list of the types the media library can serve : images, documents, sounds, videos, and ZIP archives. An application may narrow it (`types`) or extend it (`extraTypes`). An HTML page, a script, a program or a document with macros can never enter it.

@@ -119,6 +119,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-31 — The same file sent twice at the same moment, by two people or by a double click, has one record in a catalogue that does
+  not allow the duplicates. The rule `duplicates` was applied before the file was stored, and the record written after : both sendings
+  found nothing, and both were written.
+  - **`MediaRecorder` and `MediaEmbedRecorder` take a transaction as their last parameter, `atomic`**, which holds the collection of
+    the media. The rule is applied once more in it, just before the record is written : with `reuse`, the second sending gets the
+    record of the first, and with `refuse` it is refused with `duplicate`.
+  - The antivirus, the conversion and the storage stay out of it : a long sending keeps nobody waiting.
+  - A catalogue that allows the duplicates runs no transaction. Without a transaction, nothing changes.
 - 2026-12-31 — Two people who change the media of a record at the same moment no longer break the rules of its property. The links were
   counted first, written after : a shop could have two logos, a gallery one image too many or two at the same rank, and a property
   that needs its media could be left empty. Both were told it was done.

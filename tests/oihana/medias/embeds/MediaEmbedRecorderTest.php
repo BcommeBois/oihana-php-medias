@@ -2,6 +2,7 @@
 
 namespace tests\oihana\medias\embeds ;
 
+use Closure ;
 use InvalidArgumentException ;
 use LogicException ;
 
@@ -40,6 +41,7 @@ use oihana\medias\Storages ;
 
 use org\schema\constants\Schema ;
 
+use tests\oihana\medias\ChangesMeanwhile ;
 use tests\oihana\medias\MediaRecordsModel ;
 
 use xyz\oihana\schema\medias\AudioObject ;
@@ -49,6 +51,8 @@ use function oihana\files\deleteDirectory ;
 
 final class MediaEmbedRecorderTest extends TestCase
 {
+    use ChangesMeanwhile ;
+
     /**
      * What a site answers for a video.
      */
@@ -92,7 +96,10 @@ final class MediaEmbedRecorderTest extends TestCase
         $this->site  = new MockHandler() ;
     }
 
-    private function recorder( string $duplicates = MediaDuplicates::ALLOW , MediaEmbeds $embeds = new MediaEmbeds() , ?MediaThumbnailer $thumbnailer = null ) :MediaEmbedRecorder
+    /**
+     * @param Closure(Closure():mixed):mixed|null $atomic
+     */
+    private function recorder( string $duplicates = MediaDuplicates::ALLOW , MediaEmbeds $embeds = new MediaEmbeds() , ?MediaThumbnailer $thumbnailer = null , ?Closure $atomic = null ) :MediaEmbedRecorder
     {
         return new MediaEmbedRecorder
         (
@@ -107,7 +114,8 @@ final class MediaEmbedRecorderTest extends TestCase
             $embeds ,
             new MediaEmbedReader( new Client( [ GuzzleOption::HANDLER => HandlerStack::create( $this->site ) ] ) ) ,
             static fn() :string => self::NOW ,
-            $thumbnailer
+            $thumbnailer ,
+            $atomic
         ) ;
     }
 
@@ -294,6 +302,52 @@ final class MediaEmbedRecorderTest extends TestCase
 
         $this->assertFalse( $reused , 'a record the caller does not read is not told' ) ;
         $this->assertCount( 2 , $this->model->records ) ;
+    }
+
+    /**
+     * The same video is sent by someone else, by another address : their record is written just before the one of the test.
+     */
+    public function testTheSameVideoSentTwiceAtOnceGetsOneRecord() :void
+    {
+        $reused = false ;
+
+        foreach ( [ MediaDuplicates::REUSE , MediaDuplicates::REFUSE ] as $duplicates )
+        {
+            $this->answer() ;
+            $this->answer() ;
+
+            $this->model->records = [] ;
+            $this->transactions   = 0 ;
+
+            $atomic   = $this->meanwhile( fn() :mixed => $this->recorder()->record( self::VIDEOS , self::PAGE , MediaProvenance::UPLOADED , [ Schema::NAME => 'First' ] ) ) ;
+            $recorder = $this->recorder( $duplicates , atomic : $atomic ) ;
+
+            if ( $duplicates === MediaDuplicates::REUSE )
+            {
+                $media = $recorder->record( self::VIDEOS , self::SHORT , MediaProvenance::UPLOADED , [ Schema::NAME => 'Second' ] , $reused ) ;
+
+                $this->assertIsObject( $media ) ;
+                $this->assertSame( 'First' , $media->name ) ;
+                $this->assertTrue( $reused ) ;
+            }
+            else
+            {
+                $this->assertSame( MediaRejection::DUPLICATE , $this->refused( self::VIDEOS , self::SHORT , $recorder )->reason ) ;
+            }
+
+            $this->assertCount( 1 , $this->model->records , $duplicates ) ;
+            $this->assertSame( 1 , $this->transactions , $duplicates ) ;
+        }
+    }
+
+    public function testACatalogueThatAllowsTheDuplicatesNeedsNoTransaction() :void
+    {
+        $this->answer() ;
+
+        $this->recorder( atomic : $this->meanwhile() )->record( self::VIDEOS , self::PAGE , MediaProvenance::UPLOADED ) ;
+
+        $this->assertSame( 0 , $this->transactions ) ;
+        $this->assertCount( 1 , $this->model->records ) ;
     }
 
     public function testTheRuleAllowLooksForNothing() :void
