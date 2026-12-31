@@ -703,9 +703,11 @@ class MediasController extends DocumentsController
 
         $closedIn = $filed && $folder !== null ? $this->tree()->closedInOf( $folder ) : null ;
 
+        $ancestors = $this->pathOf( $fields ) ;
+
         if ( array_key_exists( Schema::IS_PART_OF , $fields ) )
         {
-            $fields[ MediaProp::ANCESTORS ] = $this->pathOf( $fields ) ;
+            $fields[ MediaProp::ANCESTORS ] = $ancestors ;
         }
 
         if ( $filed && $closedIn !== ( $media->{ MediaProp::CLOSED_IN } ?? null ) )
@@ -732,7 +734,7 @@ class MediasController extends DocumentsController
 
         if ( $filed && $folder !== null )
         {
-            $this->tree()->settle( MediaShareObject::MEDIA , $key , $folder , $closedIn ) ;
+            $this->tree()->settle( MediaShareObject::MEDIA , $key , $folder , $ancestors , $closedIn ) ;
         }
 
         return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;

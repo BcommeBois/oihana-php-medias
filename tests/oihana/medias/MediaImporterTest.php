@@ -36,6 +36,7 @@ use oihana\medias\MediaImportFolders ;
 use oihana\medias\MediaImportIssue ;
 use oihana\medias\MediaImportLinks ;
 use oihana\medias\MediaProperties ;
+use oihana\medias\MediaPurger ;
 use oihana\medias\MediaRecorder ;
 use oihana\medias\MediaResource ;
 use oihana\medias\MediaResourceIdentifiers ;
@@ -185,7 +186,8 @@ final class MediaImporterTest extends TestCase
             embedRecorder : $embeds ? new MediaEmbedRecorder( $catalogues , $this->medias , new MediaEmbeds() , new MediaEmbedReader( new Client( [ 'handler' => HandlerStack::create( $this->site ) ] ) ) , thumbnailer : $thumbnailer ) : null ,
             attacher      : $linked ? new MediaAttacher( $this->links , $this->medias , $properties , 'medias' ) : null ,
             resources     : $resources ,
-            identifiers   : new MediaResourceIdentifiers( new Container( [ 'models:shows' => $this->shows ] ) )
+            identifiers   : new MediaResourceIdentifiers( new Container( [ 'models:shows' => $this->shows ] ) ) ,
+            purger        : new MediaPurger( $catalogues , $storages , $this->medias )
         ) ;
     }
 
@@ -686,6 +688,56 @@ final class MediaImporterTest extends TestCase
         $this->assertSame( [ $shows , $summer[ '_key' ] ] , $this->medias->records[ 0 ][ 'ancestors' ] ) ;
         $this->assertSame( $shows , $this->medias->records[ 1 ][ 'isPartOf' ] ) ;
         $this->assertSame( 0 , $this->import( [] , manifest : [ 'folders' => [ [ 'path' => [ 'Shows' , 'Summer' ] ] ] ] )->folders ) ;
+    }
+
+    public function testAFileWhoseFolderIsRemovedWhileItEntersIsRefusedAndTheOthersEnter() :void
+    {
+        $this->folders->add( 'Shows' , 'posters' ) ;
+
+        $file = self::archive
+        (
+            $this->directory . '/posters.zip' ,
+            [ 'medias' => [ self::told( 'one' , 'One' , [ 'folder' => [ 'Shows' ] ] ) , self::told( 'two' , 'Two' ) ] ] ,
+            [ 'one' , 'two' ]
+        ) ;
+
+        $this->medias->before = function() :void { $this->folders->folders = [] ; } ;
+
+        $done = $this->importer()->import( $file , apply : true ) ;
+
+        $this->assertSame( [ 'One' => 'foreignFolder' ] , self::reasons( $done->refused ) ) ;
+        $this->assertSame( 1 , $done->medias ) ;
+        $this->assertSame( [ 'Two' ] , array_column( $this->medias->records , 'name' ) ) ;
+        $this->assertSame( [ hash( 'sha256' , 'two' ) ] , iterator_to_array( $this->storage->keys() , false ) , 'its file does not stay' ) ;
+    }
+
+    public function testAFileWhoseFolderMovesWhileItEntersHasItsNewPath() :void
+    {
+        $shows = $this->folders->add( 'Shows' , 'posters' ) ;
+        $fairs = $this->folders->add( 'Fairs' , 'posters' ) ;
+
+        $this->medias->before = function() use ( $fairs ) :void { $this->folders->folders[ 0 ] = [ ...$this->folders->folders[ 0 ] , 'isPartOf' => $fairs , 'ancestors' => [ $fairs ] ] ; } ;
+
+        $this->import( [ self::told( 'one' , 'One' , [ 'folder' => [ 'Shows' ] ] ) ] , [ 'one' ] ) ;
+
+        $this->assertSame( [ $fairs , $shows ] , $this->medias->records[ 0 ][ 'ancestors' ] ) ;
+    }
+
+    /**
+     * The file entered after the import read what the catalogue holds : the rule `reuse` returns its record.
+     */
+    public function testAMediaReusedKeepsItsFolder() :void
+    {
+        $this->rules = [ 'duplicates' => MediaDuplicates::REUSE ] ;
+
+        $this->import( [ self::told( 'one' , 'One' ) ] , [ 'one' ] ) ;
+
+        $before = $this->medias->records ;
+        $file   = self::archive( $this->directory . '/again.zip' , [ 'medias' => [ self::told( 'one' , 'One' , [ 'folder' => [ 'Shows' ] ] ) ] ] , [ 'one' ] ) ;
+
+        $this->importer( medias : new MediaRecordsModel() )->import( $file , apply : true ) ;
+
+        $this->assertSame( $before , $this->medias->records ) ;
     }
 
     public function testAFolderToMakeIsCountedOnceAndNotLookedForElsewhere() :void

@@ -274,24 +274,28 @@ class MediaFoldersController extends DocumentsController
 
         $key = $this->keyOf( $args ) ;
 
-        if ( !$this->folders->isEmpty( $key ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , 'The folder is not empty : it holds folders or media.' , [ Output::REASON => MediaRefusal::NOT_EMPTY ] ) ;
-        }
+        // Looked into and removed together : a file sent meanwhile is there before, or finds its folder gone.
 
-        if ( $this->isClosed( $folder ) && $this->folders->isTrashing( $key ) )
+        $removed = $this->folders->atomic( fn() :mixed => match ( true )
+        {
+            !$this->folders->isEmpty( $key )                                   => MediaRefusal::NOT_EMPTY ,
+            $this->isClosed( $folder ) && $this->folders->isTrashing( $key ) => MediaProp::TRASHED ,
+            default                                                            => $this->model->delete( [ Arango::VALUE => $key ] ) ,
+        }) ;
+
+        if ( is_string( $removed ) )
         {
             return $this->fail
             (
                 $request ,
                 $response ,
                 HttpStatusCode::CONFLICT ,
-                'The trash holds media of the closed folder : they would lose what closes them.' ,
-                [ Output::REASON => MediaProp::TRASHED ]
+                $removed === MediaRefusal::NOT_EMPTY
+                    ? 'The folder is not empty : it holds folders or media.'
+                    : 'The trash holds media of the closed folder : they would lose what closes them.' ,
+                [ Output::REASON => $removed ]
             ) ;
         }
-
-        $removed = $this->model->delete( [ Arango::VALUE => $key ] ) ;
 
         return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? $removed ;
     }

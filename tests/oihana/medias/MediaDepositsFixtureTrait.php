@@ -10,6 +10,7 @@ use oihana\medias\MediaDepositExaminer ;
 use oihana\medias\MediaDeposits ;
 use oihana\medias\MediaFileExaminer ;
 use oihana\medias\MediaFolders ;
+use oihana\medias\MediaPurger ;
 use oihana\medias\MediaRecorder ;
 use oihana\medias\MediaShareEvents ;
 use oihana\medias\Storages ;
@@ -110,7 +111,8 @@ trait MediaDepositsFixtureTrait
             $this->scanner ,
             new MediaRecorder( $this->catalogues , new Storages( [ 'disk' => new DiskStorage( $this->files . '/storage' ) ] ) , $this->library , fn() :string => $this->now , examiner : new MediaFileExaminer( $this->catalogues , $this->wayIn ) ) ,
             new MediaFolders( $this->tree , $this->library ) ,
-            new MediaShareEvents( $this->lines )
+            new MediaShareEvents( $this->lines ) ,
+            purger : new MediaPurger( $this->catalogues , new Storages( [ 'disk' => new DiskStorage( $this->files . '/storage' ) ] ) , $this->library )
         ) ;
     }
 

@@ -251,7 +251,7 @@ final class MediaDoctor
      * - a storage with less room left than its own `alertFreeBytes` ({@see Storages::alertFreeBytes()}) ;
      * - a record without its file, a file kept with a media that is missing, a file that does not weigh what its record
      *   says, a file that no longer gives its hash, a SVG that is not safe ;
-     * - a media or a folder whose mark of a closed folder is wrong, a closed folder nobody manages any longer ;
+     * - a media or a folder whose path, or mark of a closed folder, is wrong, a closed folder nobody manages any longer ;
      * - a catalogue that takes {@see ALERT_RATIO} of its room, or more.
      *
      * A file no record holds is not an alert.
@@ -348,7 +348,7 @@ final class MediaDoctor
 
         if ( ( $diagnosis->misplaced ?? [] ) !== [] )
         {
-            $alerts[] = sprintf( '%d media or folder(s) whose mark of a closed folder is wrong.' , count( $diagnosis->misplaced ) ) ;
+            $alerts[] = sprintf( '%d media or folder(s) whose path, or mark of a closed folder, is wrong.' , count( $diagnosis->misplaced ) ) ;
         }
 
         if ( ( $diagnosis->unmanaged ?? [] ) !== [] )

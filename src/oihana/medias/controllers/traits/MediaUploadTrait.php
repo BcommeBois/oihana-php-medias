@@ -50,7 +50,8 @@ use function oihana\medias\helpers\mediaUploadCapability ;
  * `initializeAccounts()` from its constructor.
  *
  * The class that uses it uses {@see CatalogueRuleTrait} too, builds an authorizer (`buildAuthorizer()`), and answers
- * with `fail()`, as every controller does ; it declares `REJECTION_STATUS`, the status of each reason of a refusal.
+ * with `fail()`, as every controller does ; it declares `REJECTION_STATUS`, the status of each reason of a refusal, and
+ * `$purger`, the way out of a file whose folder was removed while it entered — null leaves it there.
  *
  * @author  Marc Alcaraz
  * @package oihana\medias\controllers\traits
@@ -178,6 +179,8 @@ trait MediaUploadTrait
      *    property, the rules `$photoRules` on the data of the photo, who sends it : `owner` and `author` the user who
      *    calls, `service` the service (M2M) that calls —, the path of its folder, `ancestors` ({@see pathOf()}), and
      *    the closed folder it lies in, `closedIn` ; then removed, whatever happens. The picture goes the same way.
+     *    A folder moved, closed or opened meanwhile gives the media the place it has now ({@see MediaFolders::settle()}) ; one
+     *    removed meanwhile answers `422`, as a folder that is not there, and the file does not stay.
      * 6. A refusal of the way in answers with the status of `REJECTION_STATUS`, and its reason under `reason`.
      *
      * @param Request|null          $request    The request.
@@ -392,7 +395,8 @@ trait MediaUploadTrait
             }
         }
 
-        $account = $this->account( $request ) ;
+        $account   = $this->account( $request ) ;
+        $ancestors = $this->pathOf( $fields ) ;
 
         $fields =
         [
@@ -400,7 +404,7 @@ trait MediaUploadTrait
             Schema::OWNER        => $account ,
             Schema::AUTHOR       => $account ,
             MediaProp::SERVICE   => $this->service() ,
-            MediaProp::ANCESTORS => $this->pathOf( $fields ) ,
+            MediaProp::ANCESTORS => $ancestors ,
             ...( $closedIn === null ? [] : [ MediaProp::CLOSED_IN => $closedIn ] ) ,
         ] ;
 
@@ -489,9 +493,14 @@ trait MediaUploadTrait
 
         $key = $media->{ Schema::_KEY } ?? null ;
 
-        if ( !$reused && $folder !== null && is_string( $key ) )
+        $settled = $reused || $folder === null || !is_string( $key ) || $this->tree()->settle( MediaShareObject::MEDIA , $key , $folder , $ancestors , $closedIn ) ;
+
+        if ( !$settled && $this->purger !== null )
         {
-            $this->tree()->settle( MediaShareObject::MEDIA , $key , $folder , $closedIn ) ;
+            $this->purger->purge( $media ) ;
+
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_FOLDER , [ Output::REASON => MediaRefusal::FOREIGN_FOLDER ] ) ;
+            return null ;
         }
 
         return $media ;

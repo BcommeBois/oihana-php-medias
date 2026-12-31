@@ -338,15 +338,16 @@ final readonly class MediaMover
      */
     public function move( string $key , string $catalogue , ?string $folder = null , ?string $account = null , bool $confirmed = false ) :array
     {
-        $media    = $this->check( $key , $catalogue , $folder , $confirmed , $account ) ;
-        $rules    = $this->catalogues->get( $catalogue ) ;
-        $closedIn = $this->folders?->closedInOf( $folder ) ;
+        $media     = $this->check( $key , $catalogue , $folder , $confirmed , $account ) ;
+        $rules     = $this->catalogues->get( $catalogue ) ;
+        $ancestors = $folder === null ? [] : ( $this->folders?->ancestorsOf( $folder ) ?? [ $folder ] ) ;
+        $closedIn  = $this->folders?->closedInOf( $folder ) ;
 
         $fields =
         [
             MediaProp::CATALOGUE => $catalogue ,
             Schema::IS_PART_OF   => $folder ,
-            MediaProp::ANCESTORS => $folder === null ? [] : ( $this->folders?->ancestorsOf( $folder ) ?? [ $folder ] ) ,
+            MediaProp::ANCESTORS => $ancestors ,
             ...( $rules === null ? [] : $this->dropped( $media , $rules ) ) ,
         ] ;
 
@@ -365,7 +366,7 @@ final readonly class MediaMover
 
         $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
 
-        $this->folders?->settle( MediaShareObject::MEDIA , $key , $folder , $closedIn ) ;
+        $this->folders?->settle( MediaShareObject::MEDIA , $key , $folder , $ancestors , $closedIn ) ;
 
         $this->shares?->removeOf( MediaShareObject::MEDIA , $key ) ;
         $this->links?->removeOf( MediaShareObject::MEDIA , $key ) ;

@@ -71,7 +71,7 @@ The values come from the options `MediasStoragesCommand::DEFAULT_STORAGE`, `Medi
 bin/console.php command:medias:doctor
 ```
 
-It reads everything, changes neither a record nor a file, and reports : a record without its file, a file damaged or that nothing claims, a link to a media that is gone, a storage nearly full, a required property left empty.
+It reads everything, changes neither a record nor a file, and reports : a record without its file, a file damaged or that nothing claims, a link to a media that is gone, a storage nearly full, a required property left empty, a media or a folder whose path (`ancestors`) or mark of a closed folder (`closedIn`) does not match its place.
 
 | Option | Effect |
 |---|---|

@@ -119,6 +119,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-31 — A file sent while its folder moves receives the new path of the folder. It kept the former one : whoever read the
+  former place could still read the file, and whoever read the new one could not. One sent while its folder is removed no longer
+  stays in a folder that is not there.
+  - An upload answers `422` with `foreignFolder`, and the file is erased. A file of a deposit stays in the waiting room, with
+    `folderGone`. A media of an archive is refused with `foreignFolder`, and the import goes on.
+  - `MediaImporter` and `MediaDepositExaminer` take a `MediaPurger` as their last parameter, `MediaAttachmentsController` its option
+    `PURGER`. Without it, the media stays in the folder that is gone, as before.
+  - `DELETE /medias/folders/{id}` checks that the folder is empty and removes it in one transaction : a file sent in between was
+    left without a folder. **The transaction given to `MediaFolders` must declare the collection of the share links**, besides the
+    folders, the media and the shares ; without it, the removal of a folder that has a share link fails.
+  - `command:medias:doctor` also tells the media and the folders whose path is not the one of their place. It repairs none.
+  - `MediaFolders::settle()` takes the path the document was written with, and returns false when the folder is gone.
 - 2026-12-31 — A media taken out of the trash while the purge runs is kept. The command listed the media to purge, then removed them
   one by one without looking again : one restored in between was told restored, then erased for good, with its links and its file.
   - `MediaPurger::purgeTrashed()` removes a record on the condition that it is still in the trash, since the same date. When it is

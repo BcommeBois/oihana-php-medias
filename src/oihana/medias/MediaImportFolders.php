@@ -96,16 +96,18 @@ final class MediaImportFolders
     }
 
     /**
-     * Gives a media just written the mark of its folder, when it was closed meanwhile ({@see MediaFolders::settle()}).
+     * Gives a media just written the place of its folder, when it was moved or closed meanwhile
+     * ({@see MediaFolders::settle()}).
      *
-     * @param string $media  The key of the media.
-     * @param string $folder The key of its folder.
+     * @param string       $media     The key of the media.
+     * @param string       $folder    The key of its folder.
+     * @param list<string> $ancestors The path the media was written with.
      *
-     * @return void
+     * @return bool False when the folder is gone.
      */
-    public function settle( string $media , string $folder ) :void
+    public function settle( string $media , string $folder , array $ancestors ) :bool
     {
-        $this->tree->settle( MediaShareObject::MEDIA , $media , $folder , null ) ;
+        return $this->tree->settle( MediaShareObject::MEDIA , $media , $folder , $ancestors , null ) ;
     }
 
     /**

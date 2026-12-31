@@ -2,6 +2,8 @@
 
 namespace tests\oihana\medias\controllers ;
 
+use oihana\arango\enums\Arango ;
+use oihana\files\storage\DiskStorage ;
 use oihana\medias\controllers\MediasController ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaProvenance ;
@@ -112,6 +114,25 @@ final class MediasControllerFolderTest extends MediasControllerTestCase
 
         $this->assertSame( 201 , $this->send( [ Schema::IS_PART_OF => $pine ] )->getStatusCode() ) ;
         $this->assertSame( [ '100' , $pine ] , $this->records->find( '1' )[ MediaProp::ANCESTORS ] ?? null ) ;
+    }
+
+    public function testAFileSentWhileItsFolderMovesHasItsNewPath() :void
+    {
+        $pine = $this->folderRecords->add( 'Pine' , 'posters' , '100' ) ;
+
+        $this->records->before = function() :void { $this->folderRecords->folders[ 2 ] = [ ...$this->folderRecords->folders[ 2 ] , Schema::IS_PART_OF => null , MediaProp::ANCESTORS => [] ] ; } ;
+
+        $this->assertSame( 201 , $this->send( [ Schema::IS_PART_OF => $pine ] )->getStatusCode() ) ;
+        $this->assertSame( [ $pine ] , $this->records->find( '1' )[ MediaProp::ANCESTORS ] ?? null ) ;
+    }
+
+    public function testAFileSentWhileItsFolderIsRemovedDoesNotStay() :void
+    {
+        $this->records->before = function() :void { $this->folderRecords->delete( [ Arango::VALUE => '100' ] ) ; } ;
+
+        $this->assertRefused( 422 , 'foreignFolder' , $this->send( [ Schema::IS_PART_OF => '100' ] ) , 'as a folder that is not there' ) ;
+        $this->assertSame( [] , $this->records->records ) ;
+        $this->assertSame( [] , iterator_to_array( new DiskStorage( $this->root )->keys() , false ) , 'nor its file' ) ;
     }
 
     public function testAFileIsNeverSentIntoAFolderOfAnotherCatalogueOrOneThatIsNot() :void

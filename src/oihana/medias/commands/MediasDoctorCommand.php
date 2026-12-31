@@ -265,7 +265,7 @@ class MediasDoctorCommand extends Kernel
         {
             $keys = array_map( MediaShareRights::keyOf( ... ) , $diagnosis->misplaced ) ;
 
-            $io->section( sprintf( 'Media and folders whose mark of a closed folder is wrong : %d' , count( $keys ) ) ) ;
+            $io->section( sprintf( 'Media and folders whose path, or mark of a closed folder, is wrong : %d' , count( $keys ) ) ) ;
 
             if ( $keys !== [] )
             {

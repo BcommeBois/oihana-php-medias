@@ -290,6 +290,16 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
         }
     }
 
+    public function testAFileWhoseFolderIsRemovedWhileItEntersIsNeitherKeptNorLinked() :void
+    {
+        $folder = $this->folderRecords->add( 'Decks' , 'posters' ) ;
+
+        $this->records->before = function() :void { $this->folderRecords->folders = [] ; } ;
+
+        $this->assertRefused( 422 , 'foreignFolder' , $this->send( 'photos' , $this->png() , [ Schema::IS_PART_OF => $folder ] ) ) ;
+        $this->assertSame( [ [] , [] ] , [ $this->records->records , $this->links->edges ] ) ;
+    }
+
     public function testAFileThePropertyRefusesLeavesTheMediaLibrary() :void
     {
         $response = $this->send( 'banner' , $this->png() ) ;

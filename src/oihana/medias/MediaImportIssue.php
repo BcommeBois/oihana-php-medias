@@ -15,7 +15,8 @@ final readonly class MediaImportIssue
      *
      * @param string $name    The name of the media, for a person to know it.
      * @param string $message What happened, in a sentence.
-     * @param string $reason  The reason, one of {@see \oihana\medias\enums\MediaRejection} ; empty when there is none.
+     * @param string $reason  The reason, one of {@see \oihana\medias\enums\MediaRejection}, or
+     *                       {@see \oihana\medias\enums\MediaRefusal::FOREIGN_FOLDER} ; empty when there is none.
      */
     public function __construct
     (

@@ -72,6 +72,11 @@ final class MediaFoldersControllerTest extends TestCase
      */
     private const array MANAGER = [ 'catalogue.posters' , 'manage.posters' ] ;
 
+    /**
+     * What runs a work in one transaction ; null for none.
+     */
+    private ?Closure $atomic = null ;
+
     private MediaFoldersModel $folders ;
 
     private MediaRecordsModel $records ;
@@ -142,7 +147,7 @@ final class MediaFoldersControllerTest extends TestCase
         $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $catalogues ) ;
-        $reflection->getProperty( 'folders'            )->setValue( $controller , new MediaFolders( $this->folders , $this->records ) ) ;
+        $reflection->getProperty( 'folders'            )->setValue( $controller , new MediaFolders( $this->folders , $this->records , $this->atomic ) ) ;
         $reflection->getProperty( 'model'              )->setValue( $controller , $this->model() ) ;
 
         return $this->withAccounts( $controller , $m2m ) ;
@@ -362,6 +367,14 @@ final class MediaFoldersControllerTest extends TestCase
     {
         $this->assertSame( 204 , $this->ask( 'delete' , self::MANAGER , null , '102' )->getStatusCode() ) ;
         $this->assertNull( $this->folder( '102' ) ) ;
+    }
+
+    public function testAFileSentJustBeforeTheRemovalHoldsTheFolder() :void
+    {
+        $this->atomic = function( Closure $work ) :mixed { $this->records->records[] = [ Schema::_KEY => '1' , Schema::IS_PART_OF => '102' ] ; return $work() ; } ;
+
+        $this->assertRefused( 409 , 'notEmpty' , $this->ask( 'delete' , self::MANAGER , null , '102' ) , 'looked into and removed together' ) ;
+        $this->assertIsArray( $this->folder( '102' ) ) ;
     }
 
     public function testAFolderThatHoldsAFolderStays() :void

@@ -22,6 +22,26 @@ Les règles de l'arbre :
 | Un dossier placé dans lui-même, ou dans un de ses descendants | `422` |
 | La suppression d'un dossier qui contient encore un dossier ou un média | `409` : il faut d'abord le vider |
 
+### Un dossier qui change pendant un envoi
+
+Un gros fichier met du temps à entrer : l'antivirus le lit, son image est préparée. Pendant ce temps, une autre personne peut déplacer ou supprimer le dossier.
+
+Exemple : Paul envoie un film dans « Photos ». Pendant l'envoi, Léa agit sur ce dossier.
+
+| Ce que fait Léa | Ce que devient le film de Paul |
+|---|---|
+| Elle déplace « Photos » | Il entre, et son chemin est celui de la nouvelle place |
+| Elle ferme ou rouvre « Photos » | Il entre, et il est fermé ou ouvert comme son dossier |
+| Elle supprime « Photos » | Il n'entre pas : `422`, avec `foreignFolder` dans `reason`, et son fichier est effacé |
+
+Quand le dossier est supprimé, un fichier reçu par un [lien de dépôt](links.md#le-lien-de-dépôt) reste dans la salle d'attente, avec la raison `folderGone`. Un média importé rejoint la liste des refus, et l'import continue.
+
+Trois réglages du projet sont nécessaires :
+
+- `MediasController`, `MediaAttachmentsController`, `MediaImporter` et `MediaDepositExaminer` reçoivent un `MediaPurger`. Sans lui, le média reste dans un dossier qui n'existe plus.
+- `MediaFolders` reçoit une transaction. La suppression y vérifie que le dossier est vide et le supprime en une seule fois.
+- Cette transaction déclare les collections des dossiers, des médias, des partages et des liens de partage : supprimer un dossier supprime aussi ses partages et ses liens.
+
 Pour lister un dossier :
 
 ```http

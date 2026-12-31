@@ -22,6 +22,26 @@ The rules of the tree :
 | A folder placed in itself, or in one of its descendants | `422` |
 | The removal of a folder that still holds a folder or a media | `409` : empty it first |
 
+### A folder that changes during an upload
+
+A large file takes time to enter : the antivirus reads it, its picture is prepared. Meanwhile, someone else may move or remove the folder.
+
+Example : Paul sends a film to “Photos”. During the upload, Lea acts on this folder.
+
+| What Lea does | What becomes of Paul's film |
+|---|---|
+| She moves “Photos” | It enters, and its path is the one of the new place |
+| She closes or opens “Photos” | It enters, closed or open as its folder is |
+| She removes “Photos” | It does not enter : `422`, with `foreignFolder` in `reason`, and its file is erased |
+
+When the folder is removed, a file received through a [deposit link](links.md#the-deposit-link) stays in the waiting room, with the reason `folderGone`. An imported media joins the list of the refusals, and the import goes on.
+
+The project has three things to set :
+
+- `MediasController`, `MediaAttachmentsController`, `MediaImporter` and `MediaDepositExaminer` receive a `MediaPurger`. Without it, the media stays in a folder that no longer exists.
+- `MediaFolders` receives a transaction. The removal checks there that the folder is empty and removes it at once.
+- This transaction declares the collections of the folders, of the media, of the shares and of the share links : removing a folder also removes its shares and its links.
+
 To list a folder :
 
 ```http

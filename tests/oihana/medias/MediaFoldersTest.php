@@ -268,9 +268,9 @@ final class MediaFoldersTest extends TestCase
 
     public function testClosingAFolderMarksAllItHoldsTheTrashIncluded() :void
     {
-        $this->records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] ] ;
-        $this->records->records[] = [ Schema::_KEY => '2' , MediaProp::ANCESTORS => [ '100' , '101' ] , MediaProp::TRASHED => '2027-01-12T09:30:00.000Z' ] ;
-        $this->records->records[] = [ Schema::_KEY => '3' , MediaProp::ANCESTORS => [ '100' ] ] ;
+        $this->records->records[] = [ Schema::_KEY => '1' , Schema::IS_PART_OF => '102' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] ] ;
+        $this->records->records[] = [ Schema::_KEY => '2' , Schema::IS_PART_OF => '101' , MediaProp::ANCESTORS => [ '100' , '101' ] , MediaProp::TRASHED => '2027-01-12T09:30:00.000Z' ] ;
+        $this->records->records[] = [ Schema::_KEY => '3' , Schema::IS_PART_OF => '100' , MediaProp::ANCESTORS => [ '100' ] ] ;
 
         $this->close( '101' ) ;
 
@@ -290,8 +290,8 @@ final class MediaFoldersTest extends TestCase
 
     public function testAClosedFolderInAClosedFolderKeepsItsOwnMark() :void
     {
-        $this->records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] ] ;
-        $this->records->records[] = [ Schema::_KEY => '2' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ;
+        $this->records->records[] = [ Schema::_KEY => '1' , Schema::IS_PART_OF => '102' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] ] ;
+        $this->records->records[] = [ Schema::_KEY => '2' , Schema::IS_PART_OF => '101' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ;
 
         $this->close( '102' ) ;
 
@@ -317,9 +317,9 @@ final class MediaFoldersTest extends TestCase
     {
         $this->close( '101' ) ;
 
-        $this->records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ;
-        $this->records->records[] = [ Schema::_KEY => '2' , MediaProp::ANCESTORS => [ '103' ] , MediaProp::CLOSED_IN => '101' ] ;
-        $this->records->records[] = [ Schema::_KEY => '3' , MediaProp::ANCESTORS => [ '100' , '101' ] , MediaProp::CLOSED_IN => '101' ] ;
+        $this->records->records[] = [ Schema::_KEY => '1' , Schema::IS_PART_OF => '101' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ;
+        $this->records->records[] = [ Schema::_KEY => '2' , Schema::IS_PART_OF => '103' , MediaProp::ANCESTORS => [ '103' ] , MediaProp::CLOSED_IN => '101' ] ;
+        $this->records->records[] = [ Schema::_KEY => '3' , Schema::IS_PART_OF => '101' , MediaProp::ANCESTORS => [ '100' , '101' ] , MediaProp::CLOSED_IN => '101' ] ;
 
         $this->folders->update( [ Arango::VALUE => '102' , Arango::DOC => [ MediaProp::CLOSED_IN => null ] ] ) ;
 
@@ -329,18 +329,83 @@ final class MediaFoldersTest extends TestCase
         $this->assertSame( [ '1' , '2' , '102' ] , $keys , 'one read by all, one hidden for nothing, a folder without its mark' ) ;
     }
 
+    public function testAPathThatIsNotTheOneOfItsFolderIsMisplaced() :void
+    {
+        $this->records->records =
+        [
+            [ Schema::_KEY => '1' , Schema::IS_PART_OF => '101' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ,
+            [ Schema::_KEY => '2' , Schema::IS_PART_OF => '101' , MediaProp::ANCESTORS => [ '103' , '101' ] ] ,
+            [ Schema::_KEY => '3' , Schema::IS_PART_OF => '101' ] ,
+            [ Schema::_KEY => '4' , MediaProp::ANCESTORS => [ '103' ] ] ,
+            [ Schema::_KEY => '5' , Schema::IS_PART_OF => '999' , MediaProp::ANCESTORS => [ '999' ] ] ,
+            [ Schema::_KEY => '6' , Schema::IS_PART_OF => '999' , MediaProp::ANCESTORS => [ '999' ] , MediaProp::TRASHED => '2027-01-12T09:30:00.000Z' ] ,
+            [ Schema::_KEY => '7' , MediaProp::ANCESTORS => [] ] ,
+        ] ;
+
+        $this->folders->folders[ 2 ][ MediaProp::ANCESTORS ] = [ '101' ] ;
+
+        $this->assertSame( [ '102' , '2' , '3' , '4' , '5' ] , array_column( $this->tree()->misplaced() , Schema::_KEY ) , 'the media of the trash keeps the folder it had' ) ;
+    }
+
+    public function testFoldersThatLieUnderThemselvesAreMisplaced() :void
+    {
+        $this->folders->folders[ 0 ][ Schema::IS_PART_OF ] = '102' ;
+
+        $this->assertSame( [ '100' , '101' , '102' ] , array_column( $this->tree()->misplaced() , Schema::_KEY ) ) ;
+    }
+
+    public function testAMediaWrittenWhileItsFolderMovedIsSettled() :void
+    {
+        $ran  = 0 ;
+        $tree = new MediaFolders( $this->folders , $this->records , static function( callable $work ) use ( &$ran ) :mixed { $ran++ ; return $work() ; } ) ;
+
+        $this->records->records[] = [ Schema::_KEY => '1' , Schema::IS_PART_OF => '101' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ;
+
+        $this->assertTrue( $tree->settle( MediaShareObject::MEDIA , '1' , '101' , [ '100' , '101' ] , null ) ) ;
+        $this->assertSame( 0 , $ran , 'the folder did not move : nothing is held' ) ;
+
+        $this->folders->folders[ 1 ][ Schema::IS_PART_OF   ] = '103' ;
+        $this->folders->folders[ 1 ][ MediaProp::ANCESTORS ] = [ '103' ] ;
+
+        $this->assertTrue( $tree->settle( MediaShareObject::MEDIA , '1' , '101' , [ '100' , '101' ] , null ) ) ;
+        $this->assertSame( [ '103' , '101' ] , $this->records->records[ 0 ][ MediaProp::ANCESTORS ] ) ;
+        $this->assertSame( 1 , $ran , 'corrected while the folder no longer moves' ) ;
+        $this->assertFalse( $this->records->manies[ 0 ][ Arango::TOUCH ] ?? null , 'nobody edited the media' ) ;
+    }
+
+    public function testAMediaWrittenWhileItsFolderWasRemovedStaysAsItIsAndIsTold() :void
+    {
+        $this->records->records[] = [ Schema::_KEY => '1' , Schema::IS_PART_OF => '102' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] , MediaProp::CLOSED_IN => '102' ] ;
+
+        $this->folders->delete( [ Arango::VALUE => '102' ] ) ;
+
+        $this->assertFalse( $this->tree()->settle( MediaShareObject::MEDIA , '1' , '102' , [ '100' , '101' , '102' ] , '102' ) ) ;
+        $this->assertSame( '102' , $this->records->records[ 0 ][ MediaProp::CLOSED_IN ] ?? null , 'what was closed is not opened' ) ;
+        $this->assertSame( [] , $this->records->manies ) ;
+    }
+
+    public function testAFolderRemovedJustBeforeTheCorrectionIsToldToo() :void
+    {
+        $this->folders->folders[ 1 ][ MediaProp::ANCESTORS ] = [] ;
+
+        $tree = new MediaFolders( $this->folders , $this->records , function( callable $work ) :mixed { $this->folders->delete( [ Arango::VALUE => '101' ] ) ; return $work() ; } ) ;
+
+        $this->assertFalse( $tree->settle( MediaShareObject::MEDIA , '1' , '101' , [ '100' , '101' ] , null ) ) ;
+        $this->assertSame( [] , $this->records->manies ) ;
+    }
+
     public function testAMediaWrittenWhileItsFolderWasClosedIsSettled() :void
     {
         $this->close( '101' ) ;
 
         $this->records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ;
 
-        $this->assertSame( '101' , $this->tree()->settle( MediaShareObject::MEDIA , '1' , '101' , null ) ) ;
+        $this->assertTrue( $this->tree()->settle( MediaShareObject::MEDIA , '1' , '101' , [ '100' , '101' ] , null ) ) ;
         $this->assertSame( '101' , $this->records->records[ 0 ][ MediaProp::CLOSED_IN ] ?? null ) ;
 
         $count = count( $this->records->manies ) ;
 
-        $this->tree()->settle( MediaShareObject::MEDIA , '1' , '101' , '101' ) ;
+        $this->tree()->settle( MediaShareObject::MEDIA , '1' , '101' , [ '100' , '101' ] , '101' ) ;
 
         $this->assertCount( $count , $this->records->manies , 'already right : nothing is written' ) ;
     }
@@ -349,7 +414,7 @@ final class MediaFoldersTest extends TestCase
     {
         $this->folders->folders[ 1 ][ MediaProp::CLOSED_IN ] = '101' ;
 
-        $this->assertSame( '101' , $this->tree()->settle( MediaShareObject::FOLDER , '102' , '101' , null ) ) ;
+        $this->assertTrue( $this->tree()->settle( MediaShareObject::FOLDER , '102' , '101' , [ '100' , '101' ] , null ) ) ;
         $this->assertSame( '101' , $this->folders->folders[ 2 ][ MediaProp::CLOSED_IN ] ?? null ) ;
         $this->assertSame( [] , $this->records->manies , 'no media is written' ) ;
     }

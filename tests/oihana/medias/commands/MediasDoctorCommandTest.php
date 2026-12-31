@@ -519,12 +519,12 @@ final class MediasDoctorCommandTest extends TestCase
         $records = new MediaRecordsModel() ;
         $folders = new MediaFolders( $this->closedFolder() , $records ) ;
 
-        $records->records[] = [ Schema::_KEY => '7042' , MediaProp::ANCESTORS => [ '100' ] ] ;
+        $records->records[] = [ Schema::_KEY => '7042' , Schema::IS_PART_OF => '100' , MediaProp::ANCESTORS => [ '100' ] ] ;
 
         $tester = $this->tester( folders : $folders ) ;
 
         $this->assertSame( 1 , $tester->execute( [] ) ) ;
-        $this->assertStringContainsString( 'Media and folders whose mark of a closed folder is wrong : 1' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( 'Media and folders whose path, or mark of a closed folder, is wrong : 1' , $tester->getDisplay() ) ;
         $this->assertStringContainsString( "\n  7042\n" , $tester->getDisplay() ) ;
 
         $records->records[ 0 ][ MediaProp::CLOSED_IN ] = '100' ;
@@ -532,7 +532,7 @@ final class MediasDoctorCommandTest extends TestCase
         $tester = $this->tester( folders : $folders ) ;
 
         $this->assertSame( 0 , $tester->execute( [] ) ) ;
-        $this->assertStringContainsString( 'Media and folders whose mark of a closed folder is wrong : 0' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( 'Media and folders whose path, or mark of a closed folder, is wrong : 0' , $tester->getDisplay() ) ;
     }
 
     public function testAClosedFolderNobodyManagesIsNamedAndEndsOnAFailure() :void
@@ -575,7 +575,7 @@ final class MediasDoctorCommandTest extends TestCase
 
         for ( $index = 1 ; $index <= 22 ; $index++ )
         {
-            $records->records[] = [ Schema::_KEY => (string) ( 7000 + $index ) , MediaProp::ANCESTORS => [ '100' ] ] ;
+            $records->records[] = [ Schema::_KEY => (string) ( 7000 + $index ) , Schema::IS_PART_OF => '100' , MediaProp::ANCESTORS => [ '100' ] ] ;
         }
 
         for ( $index = 1 ; $index <= 24 ; $index++ )

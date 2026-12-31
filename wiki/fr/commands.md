@@ -71,7 +71,7 @@ Les valeurs viennent des options `MediasStoragesCommand::DEFAULT_STORAGE`, `Medi
 bin/console.php command:medias:doctor
 ```
 
-Il lit tout, ne change ni une fiche ni un fichier, et signale : une fiche sans son fichier, un fichier abîmé ou que rien ne réclame, un lien vers un média disparu, un stockage bientôt plein, une propriété obligatoire restée vide.
+Il lit tout, ne change ni une fiche ni un fichier, et signale : une fiche sans son fichier, un fichier abîmé ou que rien ne réclame, un lien vers un média disparu, un stockage bientôt plein, une propriété obligatoire restée vide, un média ou un dossier dont le chemin (`ancestors`) ou la marque de dossier fermé (`closedIn`) ne correspond pas à sa place.
 
 | Option | Effet |
 |---|---|

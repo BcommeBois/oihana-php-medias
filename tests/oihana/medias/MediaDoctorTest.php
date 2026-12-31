@@ -852,13 +852,13 @@ final class MediaDoctorTest extends TestCase
 
         $folders->update( [ 'value' => $key , 'doc' => [ MediaProp::CLOSED => true , MediaProp::CLOSED_IN => $key ] ] ) ;
 
-        $records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ $key ] ] ;
+        $records->records[] = [ Schema::_KEY => '1' , Schema::IS_PART_OF => $key , MediaProp::ANCESTORS => [ $key ] ] ;
 
         $doctor    = new MediaDoctor( new Catalogues( [] ) , new Storages( [ 'disk' => $this->storage ] ) , $this->model , folders : new MediaFolders( $folders , $records ) ) ;
         $diagnosis = $doctor->diagnose() ;
 
         $this->assertSame( [ '1' ] , array_column( $diagnosis->misplaced ?? [] , Schema::_KEY ) ) ;
-        $this->assertSame( [ '1 media or folder(s) whose mark of a closed folder is wrong.' ] , $doctor->alerts( $diagnosis ) ) ;
+        $this->assertSame( [ '1 media or folder(s) whose path, or mark of a closed folder, is wrong.' ] , $doctor->alerts( $diagnosis ) ) ;
         $this->assertNull( $this->doctor()->diagnose()->misplaced , 'without the folders, not looked for' ) ;
     }
 

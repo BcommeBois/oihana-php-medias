@@ -24,6 +24,7 @@ use oihana\medias\enums\MediaManifest ;
 use oihana\medias\enums\MediaNature ;
 use oihana\medias\enums\MediaProp ;
 use oihana\medias\enums\MediaProvenance ;
+use oihana\medias\enums\MediaRefusal ;
 use oihana\medias\enums\MediaRejection ;
 use oihana\medias\exceptions\MediaRejectedException ;
 use oihana\models\interfaces\ListModel ;
@@ -88,6 +89,8 @@ final readonly class MediaImporter
      * @param MediaAttacher|null            $attacher      The links between the media and the resources ; null makes none.
      * @param MediaResources|null           $resources     The register of the types of resource.
      * @param MediaResourceIdentifiers|null $identifiers   What names a resource in every instance.
+     * @param MediaPurger|null              $purger        The way out of a media whose folder is gone once it entered ; null
+     *                                                     leaves it there.
      */
     public function __construct
     (
@@ -100,7 +103,8 @@ final readonly class MediaImporter
         private ?MediaEmbedRecorder       $embedRecorder = null ,
         private ?MediaAttacher            $attacher      = null ,
         private ?MediaResources           $resources     = null ,
-        private ?MediaResourceIdentifiers $identifiers   = null
+        private ?MediaResourceIdentifiers $identifiers   = null ,
+        private ?MediaPurger              $purger        = null
     )
     {
     }
@@ -288,33 +292,39 @@ final readonly class MediaImporter
             ] ;
         }
 
+        $ancestors = $folders->ancestorsOf( $folder ) ;
+        $reused    = false ;
+
         $media = $recorder->record
         (
             catalogue  : $catalogue->key ,
             address    : $entry->address ,
             provenance : $entry->provenance ,
-            fields     : self::fields( $entry , $folders , $folder ) ,
+            fields     : self::fields( $entry , $folder , $ancestors ) ,
+            reused     : $reused ,
             facts      : $entry->facts ,
             thumbnail  : $thumbnail
         ) ;
 
-        return $this->written( $media , $folders , $folder ) ;
+        return $this->written( $catalogue , $media , $folders , $folder , $ancestors , $reused ) ;
     }
 
     /**
      * Returns what the record of a media tells, besides what the way in writes : what the archive tells, its folder, and
      * nobody for its owner.
      *
+     * @param list<string> $ancestors The path of its folder.
+     *
      * @return array<string, mixed>
      */
-    private static function fields( MediaExportEntry $entry , MediaImportFolders $folders , ?string $folder ) :array
+    private static function fields( MediaExportEntry $entry , ?string $folder , array $ancestors ) :array
     {
         return
         [
             ...$entry->fields ,
             Schema::AUTHOR       => null ,
             Schema::OWNER        => null ,
-            MediaProp::ANCESTORS => $folders->ancestorsOf( $folder ) ,
+            MediaProp::ANCESTORS => $ancestors ,
             MediaProp::SERVICE   => null ,
             ...( $folder === null ? [] : [ Schema::IS_PART_OF => $folder ] ) ,
         ] ;
@@ -394,13 +404,17 @@ final readonly class MediaImporter
 
         // The record is written once, whole : what lacked in it after a cut would never be added, the media being there.
 
+        $ancestors = $folders->ancestorsOf( $folder ) ;
+        $reused    = false ;
+
         $media = $this->recorder->record
         (
             catalogue  : $catalogue->key ,
             file       : $content ,
             provenance : $entry->provenance ,
-            fields     : self::fields( $entry , $folders , $folder ) ,
+            fields     : self::fields( $entry , $folder , $ancestors ) ,
             source     : $entry->source ,
+            reused     : $reused ,
             photoData  : $entry->photoData ,
             filename   : $filename ,
             facts      : $entry->facts ,
@@ -410,7 +424,7 @@ final readonly class MediaImporter
             published  : $this->isPublished( $catalogue , $entry )
         ) ;
 
-        return $this->written( $media , $folders , $folder ) ;
+        return $this->written( $catalogue , $media , $folders , $folder , $ancestors , $reused ) ;
     }
 
     /**
@@ -583,11 +597,15 @@ final readonly class MediaImporter
     }
 
     /**
-     * Returns the record a way in wrote, once it has the mark of its folder.
+     * Returns the record a way in wrote, once it has the place of its folder. One the rule `reuse` returned keeps its own.
      *
-     * @throws LogicException When the way in wrote none.
+     * @param list<string> $ancestors The path it was written with.
+     *
+     * @throws BindException
+     * @throws LogicException         When the way in wrote none.
+     * @throws MediaRejectedException When its folder is gone : the media does not stay.
      */
-    private function written( mixed $media , MediaImportFolders $folders , ?string $folder ) :object
+    private function written( Catalogue $catalogue , mixed $media , MediaImportFolders $folders , ?string $folder , array $ancestors , bool $reused ) :object
     {
         $key = is_object( $media ) ? ( $media->{ Schema::_KEY } ?? null ) : null ;
 
@@ -596,9 +614,11 @@ final readonly class MediaImporter
             throw new LogicException( 'The way in wrote no record.' ) ;
         }
 
-        if ( $folder !== null )
+        if ( $folder !== null && !$reused && !$folders->settle( $key , $folder , $ancestors ) && $this->purger !== null )
         {
-            $folders->settle( $key , $folder ) ;
+            $this->purger->purge( $media ) ;
+
+            throw new MediaRejectedException( MediaRefusal::FOREIGN_FOLDER , $catalogue->key , 'Its folder was removed meanwhile.' ) ;
         }
 
         return $media ;

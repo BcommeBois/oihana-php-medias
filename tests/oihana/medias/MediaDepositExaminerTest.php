@@ -330,6 +330,61 @@ final class MediaDepositExaminerTest extends TestCase
         $this->assertSame( [ 'admitted' => 1 ] , $this->examiner()->run()->counts ) ;
     }
 
+    public function testAFolderRemovedWhileTheFileEntersIsWaitedFor() :void
+    {
+        $this->send() ;
+
+        $folders = $this->tree->folders ;
+
+        $this->library->before = function() :void { $this->tree->folders = [] ; } ;
+
+        $this->assertSame( [ 'pending' => 1 ] , $this->examiner()->run()->counts ) ;
+        $this->assertSame( [ 'pending' , 'folderGone' , null ] , $this->told( 'status' , 'reason' , 'media' ) ) ;
+        $this->assertSame( [ [] , [] ] , [ $this->library->records , $this->lines->lines ] , 'nobody reads it meanwhile' ) ;
+        $this->assertCount( 1 , [ ...$this->yard->keys() ] , 'its file is kept' ) ;
+
+        $this->tree->folders = $folders ;
+        $this->now           = '2027-01-12T09:00:01Z' ;
+
+        $this->assertSame( [ 'admitted' => 1 ] , $this->examiner()->run()->counts ) ;
+        $this->assertCount( 1 , $this->library->records ) ;
+    }
+
+    public function testAFolderMovedWhileTheFileEntersGivesItsNewPath() :void
+    {
+        $deposit = $this->send() ;
+
+        $this->library->before = function() :void { $this->tree->folders[ 0 ] = [ ...$this->tree->folders[ 0 ] , 'isPartOf' => '210' , 'ancestors' => [ '210' ] , 'closedIn' => '210' ] ; } ;
+
+        $this->examiner()->examine( $deposit ) ;
+
+        $media = $this->library->records[ 0 ] ?? [] ;
+
+        $this->assertSame( [ [ '210' , '200' ] , '210' ] , [ $media[ 'ancestors' ] ?? null , $media[ 'closedIn' ] ?? null ] ) ;
+        $this->assertSame( [ 'admitted' , '1' ] , $this->told( 'status' , 'media' ) ) ;
+    }
+
+    public function testAFileLetInWhileItsFolderIsRemovedIsStillHeld() :void
+    {
+        $held = $this->held() ;
+
+        $this->library->before = function() :void { $this->tree->folders = [] ; } ;
+
+        try
+        {
+            $this->examiner()->accept( $held , '73006' ) ;
+            $this->fail( 'Its folder is gone.' ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            $this->assertSame( 'folderGone' , $rejection->reason ) ;
+        }
+
+        $this->assertSame( [ 'held' , 'unexamined' ] , $this->told( 'status' , 'reason' ) ) ;
+        $this->assertSame( [ [] , [] ] , [ $this->library->records , $this->lines->lines ] ) ;
+        $this->assertCount( 1 , [ ...$this->yard->keys() ] ) ;
+    }
+
     public function testAFolderMovedToAnotherCatalogueIsNotTheOneOfTheLink() :void
     {
         $deposit = $this->send() ;

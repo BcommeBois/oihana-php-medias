@@ -40,9 +40,9 @@ final readonly class MediaDiagnosis
      *                                                 written — thrown away before it was. Counted, never a
      *                                                 disagreement : they are purged on the days their catalogue keeps
      *                                                 today ; a record of a catalogue no longer declared, never.
-     * @param list<object>|null            $misplaced  The media and the folders whose mark `closedIn` is not the nearest
-     *                                                 closed folder of their path ({@see MediaFolders::misplaced()}) ; null
-     *                                                 when they were not looked for.
+     * @param list<object>|null            $misplaced  The media and the folders whose path is not the one of their folder,
+     *                                                 or whose mark `closedIn` is not the nearest closed folder of it
+     *                                                 ({@see MediaFolders::misplaced()}) ; null when they were not looked for.
      * @param list<object>|null            $unmanaged  The closed folders no user manages any longer
      *                                                 ({@see MediaClosedFolders::orphans()}) ; null when they were not
      *                                                 looked for.

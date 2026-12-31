@@ -68,6 +68,7 @@ final readonly class MediaDepositExaminer
      * @param MediaFolders          $folders  The tree of the folders.
      * @param MediaShareEvents|null $events   The journal of the shares ; null keeps no line.
      * @param LoggerInterface|null  $logger   The logger of what fails.
+     * @param MediaPurger|null      $purger   The way out of a media whose folder is gone once it entered ; null leaves it there.
      */
     public function __construct
     (
@@ -76,7 +77,8 @@ final readonly class MediaDepositExaminer
         private MediaRecorder     $recorder ,
         private MediaFolders      $folders ,
         private ?MediaShareEvents $events = null ,
-        private ?LoggerInterface  $logger = null
+        private ?LoggerInterface  $logger = null ,
+        private ?MediaPurger      $purger = null
     )
     {
     }
@@ -106,6 +108,7 @@ final readonly class MediaDepositExaminer
      */
     private const array WAITS =
     [
+        MediaDepositReason::FOLDER_GONE ,
         MediaRejection::ARCHIVED_CATALOGUE ,
         MediaRejection::CATALOGUE_FULL ,
         MediaRejection::STORAGE_FULL ,
@@ -146,14 +149,8 @@ final readonly class MediaDepositExaminer
                 return $this->refuse( $taken , MediaDepositReason::FILE_LOST ) ;
             }
 
-            $folder = $this->folderOf( $taken ) ?? throw new MediaRejectedException
-            (
-                MediaDepositReason::FOLDER_GONE ,
-                self::text( $taken , MediaDepositField::CATALOGUE ) ,
-                'The folder of the file is gone, or went to another catalogue.'
-            ) ;
-
-            $media = $this->record( $taken , $file , $folder ) ;
+            $folder = $this->folderOf( $taken ) ?? throw self::folderGone( $taken ) ;
+            $media  = $this->record( $taken , $file , $folder ) ;
         }
         catch ( Throwable $error )
         {
@@ -365,26 +362,39 @@ final readonly class MediaDepositExaminer
      */
     private function enter( object $deposit , object $folder , object $media , ?string $user = null ) :?object
     {
-        $key = self::text( $folder , Schema::_KEY ) ;
-        $id  = self::text( $media  , Schema::_KEY ) ;
-
         $written = $this->deposits->write
         (
             $deposit ,
             [
-                MediaDepositField::MEDIA  => $id ,
+                MediaDepositField::MEDIA  => self::text( $media , Schema::_KEY ) ,
                 MediaDepositField::REASON => null ,
                 MediaDepositField::STATUS => MediaDepositStatus::ADMITTED ,
                 MediaDepositField::THREAT => null ,
             ]
         ) ;
 
-        $this->folders->settle( MediaShareObject::MEDIA , $id , $key , self::text( $media , MediaProp::CLOSED_IN ) ?: null ) ;
         $this->deposits->erase( $deposit ) ;
 
         $this->journal( MediaShareEventType::DEPOSIT_ADMITTED , $deposit , $folder , $media , $user === null ? [] : [ MediaShareEventField::USER => $user ] ) ;
 
         return $written ;
+    }
+
+    /**
+     * Returns the refusal of a file whose folder is gone.
+     *
+     * @param object $deposit The deposit.
+     *
+     * @return MediaRejectedException
+     */
+    private static function folderGone( object $deposit ) :MediaRejectedException
+    {
+        return new MediaRejectedException
+        (
+            MediaDepositReason::FOLDER_GONE ,
+            self::text( $deposit , MediaDepositField::CATALOGUE ) ,
+            'The folder of the file is gone, or went to another catalogue.'
+        ) ;
     }
 
     /**
@@ -472,7 +482,7 @@ final readonly class MediaDepositExaminer
     }
 
     /**
-     * Makes a file a media of its folder.
+     * Makes a file a media of its folder — of the place it has once the media is written ({@see MediaFolders::settle()}).
      *
      * @param object $deposit The deposit.
      * @param string $file    The path of its file.
@@ -480,14 +490,15 @@ final readonly class MediaDepositExaminer
      *
      * @return object The media.
      *
-     * @throws MediaRejectedException When the way in refuses it.
+     * @throws MediaRejectedException When the way in refuses it, or its folder was removed meanwhile : the media does not stay.
      * @throws Throwable              When it cannot be stored.
      */
     private function record( object $deposit , string $file , object $folder ) :object
     {
-        $key      = self::text( $folder  , Schema::_KEY ) ;
-        $name     = self::text( $deposit , Schema::NAME ) ;
-        $closedIn = $this->folders->closedInOf( $key ) ;
+        $key       = self::text( $folder  , Schema::_KEY ) ;
+        $name      = self::text( $deposit , Schema::NAME ) ;
+        $ancestors = $this->folders->ancestorsOf( $key ) ;
+        $closedIn  = $this->folders->closedInOf( $key ) ;
 
         $media = $this->recorder->record
         (
@@ -499,7 +510,7 @@ final readonly class MediaDepositExaminer
                 Schema::NAME            => $name ,
                 Schema::IS_PART_OF      => $key ,
                 Schema::OWNER           => self::text( $deposit , Schema::OWNER ) ,
-                MediaProp::ANCESTORS    => $this->folders->ancestorsOf( $key ) ,
+                MediaProp::ANCESTORS    => $ancestors ,
                 MediaProp::DEPOSITED_BY => self::text( $deposit , MediaDepositField::DEPOSITED_BY ) ,
                 ...( $closedIn === null ? [] : [ MediaProp::CLOSED_IN => $closedIn ] ) ,
             ] ,
@@ -508,7 +519,19 @@ final readonly class MediaDepositExaminer
             examined   : true // here, or accepted by a person when it could not be read
         ) ;
 
-        return is_object( $media ) ? $media : (object) [] ;
+        if ( !is_object( $media ) )
+        {
+            return (object) [] ;
+        }
+
+        if ( !$this->folders->settle( MediaShareObject::MEDIA , self::text( $media , Schema::_KEY ) , $key , $ancestors , $closedIn ) && $this->purger !== null )
+        {
+            $this->purger->purge( $media ) ;
+
+            throw self::folderGone( $deposit ) ;
+        }
+
+        return $media ;
     }
 
     /**

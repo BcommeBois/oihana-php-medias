@@ -49,12 +49,12 @@ use function oihana\medias\helpers\mediaTrashCondition ;
  *   {@see childOf()} — the folder that has it ;
  * - {@see isEmpty()} — whether a folder holds no folder and no media out of the trash ;
  * - {@see closedInOf()} — the closed folder what lies in a folder lies in ; {@see enclosed()} — what closing it closes ;
- *   {@see isTrashing()} — whether the trash holds media of it ; {@see misplaced()} — what is wrongly marked ;
+ *   {@see isTrashing()} — whether the trash holds media of it ; {@see misplaced()} — what is not marked with its place ;
  * - {@see closed()} — the closed folders and the folders they hold ; {@see weigh()} — how much each holds.
  *
  * And four writes : {@see make()} — a new folder —, {@see carry()} — the path of everything a folder holds, once the
- * folder has moved, was closed or was opened —, {@see settle()} — the mark of what was written while its folder was
- * closed or opened —, and {@see sweep()} — the media of a closed folder put in the trash.
+ * folder has moved, was closed or was opened —, {@see settle()} — the place of what was written while its folder was
+ * moved, closed or opened —, and {@see sweep()} — the media of a closed folder put in the trash.
  *
  * ```php
  * $folders = new MediaFolders( $foldersModel , $mediasModel ) ;
@@ -75,13 +75,13 @@ final class MediaFolders
      * @param (CountModel&ListModel&UpdateManyModel)|null     $medias The model of the media ; needed by {@see isEmpty()} and {@see carry()} only.
      * @param (Closure(Closure():mixed):mixed)|null            $atomic Runs a work in one transaction, all or none, and
      *                                                                 returns what the work returns ; needed to close or
-     *                                                                 open a folder. It holds the folders, the media and
-     *                                                                 their shares for itself (`exclusive`) : a file sent
-     *                                                                 meanwhile waits, and is settled after
-     *                                                                 ({@see settle()}).
+     *                                                                 open a folder. It holds the folders, the media,
+     *                                                                 their shares and their share links for itself
+     *                                                                 (`exclusive`) : a file sent meanwhile waits, and is
+     *                                                                 settled after ({@see settle()}).
      *
      * ```php
-     * fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias' , 'folders' , 'shares' ] )
+     * fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias' , 'folders' , 'shares' , 'links' ] )
      * ```
      */
     public function __construct
@@ -92,6 +92,11 @@ final class MediaFolders
     )
     {
     }
+
+    /**
+     * The name of the bind variable of a path, in the search of the media of a wrong place.
+     */
+    public const string BIND_ANCESTORS = 'mediaFoldersAncestors' ;
 
     /**
      * The name of the bind variable of the catalogue, in the count of the names.
@@ -178,10 +183,7 @@ final class MediaFolders
             return [] ;
         }
 
-        $found = $this->find( $folder ) ;
-        $path  = $found === null ? null : self::keysOf( get_object_vars( $found )[ MediaProp::ANCESTORS ] ?? null ) ;
-
-        return $path === null ? $this->climb( $folder ) : [ ...$path , $folder ] ;
+        return $this->placeIn( $folder )[ MediaProp::ANCESTORS ] ?? [ $folder ] ;
     }
 
     /**
@@ -458,7 +460,8 @@ final class MediaFolders
      */
     public function make( array $fields , ?string $parent = null , ?string $author = null , ?string $service = null ) :mixed
     {
-        $closedIn = $this->closedInOf( $parent ) ;
+        $ancestors = $this->ancestorsOf( $parent ) ;
+        $closedIn  = $this->closedInOf( $parent ) ;
 
         $folder = $this->model->insert
         ([
@@ -466,7 +469,7 @@ final class MediaFolders
             [
                 ...$fields ,
                 Schema::IS_PART_OF   => $parent ,
-                MediaProp::ANCESTORS => $this->ancestorsOf( $parent ) ,
+                MediaProp::ANCESTORS => $ancestors ,
                 ...( $closedIn === null ? [] : [ MediaProp::CLOSED_IN => $closedIn ] ) ,
                 Schema::AUTHOR       => $author ,
                 MediaProp::SERVICE   => $service ,
@@ -477,7 +480,7 @@ final class MediaFolders
 
         if ( $key !== null )
         {
-            $this->settle( MediaShareObject::FOLDER , $key , $parent , $closedIn ) ;
+            $this->settle( MediaShareObject::FOLDER , $key , $parent , $ancestors , $closedIn ) ;
         }
 
         return $folder ;
@@ -509,8 +512,10 @@ final class MediaFolders
     }
 
     /**
-     * Returns the media and the folders whose mark `closedIn` is not the nearest closed folder of their path, or whose
-     * folder is closed without its own mark : one read outside its closed folder, or hidden for nothing.
+     * Returns the media and the folders that are not marked with the place they lie in : their path is not the one of their
+     * folder, or their mark `closedIn` is not the nearest closed folder of it. One read by who may not, or hidden for nothing.
+     *
+     * A media of the trash whose folder is gone keeps its path : restored, it goes back to the root of its catalogue.
      *
      * @return list<object> Each with its key, its path and its mark.
      *
@@ -519,93 +524,111 @@ final class MediaFolders
      */
     public function misplaced() :array
     {
-        $medias  = $this->medias ?? throw new LogicException( 'The tree of the folders needs the model of the media to check the closed folders.' ) ;
-        $folders = self::objects( $this->model->list( [ Arango::QUERY_FIELDS => [ ...self::PATH_FIELDS , MediaProp::CLOSED => Filter::BOOL ] ] ) ) ;
-        $closed  = [] ;
+        $medias  = $this->medias ?? throw new LogicException( 'The tree of the folders needs the model of the media to check their places.' ) ;
+        $folders = [] ;
 
-        foreach ( $folders as $folder )
+        foreach ( self::objects( $this->model->list( [ Arango::QUERY_FIELDS => [ ...self::PATH_FIELDS , Schema::IS_PART_OF => Filter::DEFAULT , MediaProp::CLOSED => Filter::BOOL ] ] ) ) as $folder )
         {
-            $key = $folder->{ Schema::_KEY } ?? null ;
-
-            if ( is_string( $key ) && ( $folder->{ MediaProp::CLOSED } ?? null ) === true )
-            {
-                $closed[ $key ] = $folder ;
-            }
-        }
-
-        $marked = $medias->list
-        ([
-            Arango::CONDITIONS   => [ notEqual( key( MediaProp::CLOSED_IN , AQL::DOC ) , AQL::NULL ) ] ,
-            Arango::QUERY_FIELDS => self::PATH_FIELDS ,
-        ]) ;
-
-        $documents = [ ...$folders , ...self::objects( $marked ) ] ;
-
-        foreach ( array_keys( $closed ) as $key )
-        {
-            foreach ( $this->held( $medias , (string) $key ) as $media )
-            {
-                if ( ( $media->{ MediaProp::CLOSED_IN } ?? null ) === null )
-                {
-                    $documents[] = $media ;
-                }
-            }
+            $folders[ self::textOf( $folder , Schema::_KEY ) ?? '' ] = $folder ;
         }
 
         $misplaced = [] ;
 
-        foreach ( $documents as $document )
+        foreach ( $folders as $key => $folder )
         {
-            $path     = self::keysOf( $document->{ MediaProp::ANCESTORS } ?? null ) ?? [] ;
-            $key      = $document->{ Schema::_KEY } ?? null ;
-            $key      = is_string( $key ) ? $key : '' ;
-            $nearest  = isset( $closed[ $key ] ) && $closed[ $key ] === $document ? $key : null ;
-
-            foreach ( $nearest === null ? array_reverse( $path ) : [] as $ancestor )
+            if ( self::isMisplaced( $folders , get_object_vars( $folder ) , (string) $key ) )
             {
-                if ( isset( $closed[ $ancestor ] ) )
-                {
-                    $nearest = $ancestor ;
-                    break ;
-                }
-            }
-
-            if ( $nearest !== ( $document->{ MediaProp::CLOSED_IN } ?? null ) )
-            {
-                $misplaced[ spl_object_id( $document ) ] = $document ;
+                $misplaced[] = $folder ;
             }
         }
 
-        return array_values( $misplaced ) ;
+        // The media are read by place, one line for all those of a folder : only those of a wrong place are read one by one.
+
+        $places = $medias->list
+        ([
+            Arango::COLLECT =>
+            [
+                AQL::ASSIGN =>
+                [
+                    Schema::IS_PART_OF   => key( Schema::IS_PART_OF   , AQL::DOC ) ,
+                    MediaProp::ANCESTORS => key( MediaProp::ANCESTORS , AQL::DOC ) ,
+                    MediaProp::CLOSED_IN => key( MediaProp::CLOSED_IN , AQL::DOC ) ,
+                    MediaProp::TRASHED   => mediaTrashCondition( true ) ,
+                ] ,
+            ] ,
+        ]) ;
+
+        foreach ( $places as $place )
+        {
+            $place = is_object( $place ) || is_array( $place ) ? toAssociativeArray( $place ) : [] ;
+
+            if ( !self::isMisplaced( $folders , $place ) )
+            {
+                continue ;
+            }
+
+            $binds = [] ;
+
+            $found = $medias->list
+            ([
+                Arango::CONDITIONS =>
+                [
+                    equal( key( Schema::IS_PART_OF   , AQL::DOC ) , aqlBind( $place[ Schema::IS_PART_OF   ] ?? null , $binds , self::BIND_PARENT    ) ) ,
+                    equal( key( MediaProp::ANCESTORS , AQL::DOC ) , aqlBind( $place[ MediaProp::ANCESTORS ] ?? null , $binds , self::BIND_ANCESTORS ) ) ,
+                    equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , aqlBind( $place[ MediaProp::CLOSED_IN ] ?? null , $binds , self::BIND_CLOSED_IN ) ) ,
+                    mediaTrashCondition( ( $place[ MediaProp::TRASHED ] ?? null ) === true ) ,
+                ] ,
+                Arango::BINDS        => $binds ,
+                Arango::QUERY_FIELDS => self::PATH_FIELDS ,
+            ]) ;
+
+            array_push( $misplaced , ...self::objects( $found ) ) ;
+        }
+
+        return $misplaced ;
     }
 
     /**
-     * Settles a media or a folder just written in a folder : when this folder was closed, or opened, since it was read,
-     * the mark `closedIn` of what was written is corrected.
+     * Settles a media or a folder just written in a folder : when this folder was moved, closed or opened since it was read,
+     * the path and the mark `closedIn` of what was written are corrected.
      *
-     * @param string      $type     The type of what was written, one of {@see MediaShareObject}.
-     * @param string      $key      Its key.
-     * @param string|null $folder   The key of its folder ; null for the root of the catalogue.
-     * @param string|null $closedIn The mark it was written with.
+     * The place is read again once the document is written : whatever moves a folder carries what it already holds
+     * ({@see carry()}). It is corrected in a transaction, where the folder no longer moves.
      *
-     * @return string|null The mark it has now.
+     * @param string       $type      The type of what was written, one of {@see MediaShareObject}.
+     * @param string       $key       Its key.
+     * @param string|null  $folder    The key of its folder ; null for the root of the catalogue.
+     * @param list<string> $ancestors The path it was written with.
+     * @param string|null  $closedIn  The mark it was written with.
+     *
+     * @return bool False when the folder is gone : nothing is written, and the caller decides what becomes of the document.
      *
      * @throws LogicException When the tree has no model of the media.
      */
-    public function settle( string $type , string $key , ?string $folder , ?string $closedIn ) :?string
+    public function settle( string $type , string $key , ?string $folder , array $ancestors , ?string $closedIn ) :bool
     {
-        $current = $this->closedInOf( $folder ) ;
+        $place = $this->placeIn( $folder ) ;
 
-        if ( $current !== $closedIn )
+        if ( $place === null || $place === [ MediaProp::ANCESTORS => $ancestors , MediaProp::CLOSED_IN => $closedIn ] )
         {
-            $model = $type === MediaShareObject::FOLDER
-                   ? $this->model
-                   : ( $this->medias ?? throw new LogicException( 'The tree of the folders needs the model of the media to settle one.' ) ) ;
-
-            $model->updateMany( [ Arango::DOCUMENTS => [ $key => [ MediaProp::CLOSED_IN => $current ] ] , Arango::TOUCH => false ] ) ;
+            return $place !== null ;
         }
 
-        return $current ;
+        $model = $type === MediaShareObject::FOLDER
+               ? $this->model
+               : ( $this->medias ?? throw new LogicException( 'The tree of the folders needs the model of the media to settle one.' ) ) ;
+
+        return $this->atomic( function() use ( $folder , $key , $model ) :bool
+        {
+            $place = $this->placeIn( $folder ) ;
+
+            if ( $place !== null )
+            {
+                $model->updateMany( [ Arango::DOCUMENTS => [ $key => $place ] , Arango::TOUCH => false ] ) ;
+            }
+
+            return $place !== null ;
+        }) === true ;
     }
 
     /**
@@ -813,6 +836,34 @@ final class MediaFolders
     }
 
     /**
+     * Whether a place is not the right one : its path is not the one of its folder, or its mark `closedIn` is not the nearest
+     * closed folder of it. A media of the trash whose folder is gone keeps the path it had.
+     *
+     * @param array<object> $folders The folders, by key.
+     * @param array<mixed>  $place   The folder, the path, the mark, and whether what lies there is in the trash.
+     * @param string|null   $folder  The key of the folder whose place it is ; null for a media.
+     *
+     * @return bool
+     */
+    private static function isMisplaced( array $folders , array $place , ?string $folder = null ) :bool
+    {
+        $parent = $place[ Schema::IS_PART_OF ] ?? null ;
+        $path   = self::keysOf( $place[ MediaProp::ANCESTORS ] ?? null ) ?? [] ;
+        $right  = self::pathIn( $folders , is_string( $parent ) ? $parent : '' ) ;
+        $gone   = $right === null && ( $place[ MediaProp::TRASHED ] ?? null ) === true ;
+
+        if ( $right !== $path && !$gone )
+        {
+            return true ;
+        }
+
+        $within  = $folder === null ? $path : [ ...$path , $folder ] ;
+        $nearest = array_find( array_reverse( $within ) , static fn( string $key ) :bool => ( $folders[ $key ]->{ MediaProp::CLOSED } ?? null ) === true ) ;
+
+        return $nearest !== ( $place[ MediaProp::CLOSED_IN ] ?? null ) ;
+    }
+
+    /**
      * Returns a list of keys, or null when the value is not one.
      *
      * @param mixed $value The value.
@@ -869,6 +920,62 @@ final class MediaFolders
     private static function objects( array $list ) :array
     {
         return array_values( array_filter( $list , is_object( ... ) ) ) ;
+    }
+
+    /**
+     * Returns the path of what lies in a folder, from the parents of the folders already read.
+     *
+     * @param array<object> $folders The folders, by key.
+     * @param string        $folder  The key of the folder ; empty for the root of the catalogue.
+     *
+     * @return list<string>|null Null when a folder of the path is gone, or lies under itself.
+     */
+    private static function pathIn( array $folders , string $folder ) :?array
+    {
+        $path = [] ;
+
+        while ( $folder !== '' )
+        {
+            if ( !isset( $folders[ $folder ] ) || in_array( $folder , $path , true ) )
+            {
+                return null ;
+            }
+
+            $path[] = $folder ;
+            $folder = self::textOf( $folders[ $folder ] , Schema::IS_PART_OF ) ?? '' ;
+        }
+
+        return array_reverse( $path ) ;
+    }
+
+    /**
+     * Returns the place of what lies in a folder : its path, and the closed folder it lies in.
+     *
+     * @param string|null $folder The key of the folder ; null for the root of the catalogue.
+     *
+     * @return array{ancestors: list<string>, closedIn: string|null}|null Null when no folder has this key.
+     */
+    private function placeIn( ?string $folder ) :?array
+    {
+        if ( $folder === null || $folder === '' )
+        {
+            return [ MediaProp::ANCESTORS => [] , MediaProp::CLOSED_IN => null ] ;
+        }
+
+        $found = $this->find( $folder ) ;
+
+        if ( $found === null )
+        {
+            return null ;
+        }
+
+        $path = self::keysOf( $found->{ MediaProp::ANCESTORS } ?? null ) ;
+
+        return
+        [
+            MediaProp::ANCESTORS => $path === null ? $this->climb( $folder ) : [ ...$path , $folder ] ,
+            MediaProp::CLOSED_IN => self::textOf( $found , MediaProp::CLOSED_IN ) ?: null ,
+        ] ;
     }
 
     /**

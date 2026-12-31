@@ -5,6 +5,7 @@ namespace tests\oihana\medias ;
 use Closure ;
 use RuntimeException ;
 
+use oihana\arango\db\enums\AQL ;
 use oihana\arango\db\enums\Clause ;
 use oihana\arango\enums\Arango ;
 use oihana\core\date\DateFormat ;
@@ -48,11 +49,6 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
      * @var class-string|null
      */
     public ?string $schema = MediaObject::class ;
-
-    /**
-     * The condition that keeps the records of the closed folders.
-     */
-    private const string CLOSED = 'doc.closedIn != null' ;
 
     /**
      * The condition of the weight of the closed folders.
@@ -243,6 +239,8 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
             throw new RuntimeException( 'The database is down.' ) ;
         }
 
+        $this->meanwhile() ;
+
         $record = [] ;
 
         foreach ( (array) ( $init[ Arango::DOC ] ?? [] ) as $name => $value )
@@ -299,6 +297,19 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
             return $this->open( $binds[ MediaImporter::BIND_CATALOGUE ] , $init ) ;
         }
 
+        if ( array_key_exists( MediaProp::ANCESTORS , (array) ( ( (array) ( $init[ Arango::COLLECT ] ?? [] ) )[ AQL::ASSIGN ] ?? [] ) ) )
+        {
+            return array_values( array_unique( array_map( static fn( array $record ) :object => (object) self::placeOf( $record ) , $this->records ) , SORT_REGULAR ) ) ;
+        }
+
+        if ( array_key_exists( MediaFolders::BIND_ANCESTORS , $binds ) )
+        {
+            $trash = in_array( mediaTrashCondition( true ) , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) ;
+            $place = [ $binds[ MediaFolders::BIND_PARENT ] ?? null , $binds[ MediaFolders::BIND_ANCESTORS ] , $binds[ MediaFolders::BIND_CLOSED_IN ] ?? null , $trash ] ;
+
+            return array_map( $this->document( ... ) , array_values( array_filter( $this->records , static fn( array $record ) :bool => array_values( self::placeOf( $record ) ) === $place ) ) ) ;
+        }
+
         if ( array_key_exists( Arango::COLLECT , $init ) && in_array( self::ENCLOSED , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) )
         {
             return $this->weights() ;
@@ -321,15 +332,6 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
         if ( array_key_exists( MediaFolders::BIND_FOLDER , $binds ) )
         {
             return array_map( $this->document( ... ) , self::heldBy( $this->records , $init ) ) ;
-        }
-
-        if ( in_array( self::CLOSED , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) )
-        {
-            return array_map
-            (
-                fn( array $record ) :object => $this->document( $record ) ,
-                array_values( array_filter( $this->records , static fn( array $record ) :bool => ( $record[ MediaProp::CLOSED_IN ] ?? null ) !== null ) )
-            ) ;
         }
 
         if ( array_key_exists( MediaPurger::BIND_NOW , $binds ) )
@@ -400,6 +402,24 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
         }
 
         return null ;
+    }
+
+    /**
+     * The place of a record, as the base groups them.
+     *
+     * @param array<string, mixed> $record The record.
+     *
+     * @return array<string, mixed>
+     */
+    private static function placeOf( array $record ) :array
+    {
+        return
+        [
+            Schema::IS_PART_OF   => $record[ Schema::IS_PART_OF   ] ?? null ,
+            MediaProp::ANCESTORS => $record[ MediaProp::ANCESTORS ] ?? null ,
+            MediaProp::CLOSED_IN => $record[ MediaProp::CLOSED_IN ] ?? null ,
+            MediaProp::TRASHED   => ( $record[ MediaProp::TRASHED ] ?? null ) !== null ,
+        ] ;
     }
 
     /**
