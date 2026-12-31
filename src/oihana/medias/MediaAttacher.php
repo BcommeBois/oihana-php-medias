@@ -2,7 +2,10 @@
 
 namespace oihana\medias ;
 
+use Closure ;
 use InvalidArgumentException ;
+use LogicException ;
+use Throwable ;
 
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
@@ -71,6 +74,10 @@ use function oihana\medias\helpers\mediaFormat ;
  * again : {@see MediaRejection::NOT_ADMITTED}, before the rules of the property. A rule only decides what comes after it : the
  * media a property already holds is given to {@see replace()} again without being checked.
  *
+ * The links of a property are counted, checked and written in one transaction, when the application gives one ({@see
+ * self::__construct()}, `$atomic`) : of two people who act at the same moment, the second one waits, then is answered on what the
+ * first one wrote. A property never holds more than its maximum, and one that needs its media is never emptied.
+ *
  * Whether the resource exists, and whether the caller may read the media, are asked before : a link holds only keys.
  *
  * @author  Marc Alcaraz
@@ -89,6 +96,14 @@ final readonly class MediaAttacher
      *                                                                               whose type its catalogue no longer takes
      *                                                                               is not linked again ; null leaves it to
      *                                                                               the rules of the property.
+     * @param (Closure(Closure():mixed):mixed)|null                      $atomic     Runs a work in one transaction, all or none.
+     *                                                                               It holds the links for itself (`exclusive`) ;
+     *                                                                               null has none : two changes made at the same
+     *                                                                               moment may both pass.
+     *
+     * ```php
+     * fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'resource_has_media' ] )
+     * ```
      */
     public function __construct
     (
@@ -96,7 +111,8 @@ final readonly class MediaAttacher
         private GetModel                                                 $medias ,
         private MediaProperties                                          $properties ,
         private string                                                   $collection ,
-        private ?Catalogues                                              $catalogues = null
+        private ?Catalogues                                              $catalogues = null ,
+        private ?Closure                                                 $atomic     = null
     )
     {
     }
@@ -460,48 +476,7 @@ final readonly class MediaAttacher
     )
     :object
     {
-        $from  = $this->from( $resource , $id ) ;
-        $rules = $this->admitted( $resource , $property , $media ) ;
-        $links = $this->ordered( $from , $property ) ;
-        $to    = $this->to( $media ) ;
-
-        if ( array_any( $links , static fn( object $link ) :bool => ( $link->{ Schema::_TO } ?? null ) === $to ) )
-        {
-            throw self::reject( MediaRejection::ALREADY_ATTACHED , sprintf( 'The media "%s" is already in the property "%s".' , $media , $rules->key() ) ) ;
-        }
-
-        if ( count( $links ) >= $rules->max )
-        {
-            throw self::reject( MediaRejection::PROPERTY_FULL , sprintf( 'The property "%s" holds %d media at most.' , $rules->key() , $rules->max ) ) ;
-        }
-
-        $place = max( 0 , min( $position ?? count( $links ) , count( $links ) ) ) ;
-
-        $link = $this->links->insert
-        ([
-            Arango::DOC =>
-            [
-                Schema::_FROM            => $from ,
-                Schema::_TO              => $to ,
-                Schema::ADDITIONAL_TYPE  => $resource->key ,
-                MediaLinkField::PROPERTY => $property ,
-                MediaLinkField::POSITION => $place ,
-                MediaLinkField::ORIGIN   => $origin ,
-                MediaLinkField::OWN      => $own ,
-                Schema::AUTHOR           => $author ,
-            ] ,
-        ]) ;
-
-        if ( !is_object( $link ) )
-        {
-            throw self::reject( MediaRejection::UNKNOWN_MEDIA , sprintf( 'The media "%s" could not be linked.' , $media ) ) ;
-        }
-
-        array_splice( $links , $place , 0 , [ $link ] ) ;
-
-        $this->renumber( $links ) ;
-
-        return $link ;
+        return $this->atomic( fn() :object => $this->link( $resource , $id , $property , $media , $position , $origin , $author , $own ) ) ;
     }
 
     /**
@@ -551,11 +526,14 @@ final readonly class MediaAttacher
      */
     public function clear( MediaResource $resource , string $id , string $property , string $origin = MediaOrigin::MANUAL ) :array
     {
-        $links = $this->clearable( $resource , $id , $property , $origin ) ;
+        return $this->atomic( function() use ( $id , $origin , $property , $resource ) :array
+        {
+            $links = $this->clearable( $resource , $id , $property , $origin ) ;
 
-        $this->delete( $links ) ;
+            $this->delete( $links ) ;
 
-        return $links ;
+            return $links ;
+        } ) ;
     }
 
     /**
@@ -644,26 +622,31 @@ final readonly class MediaAttacher
     {
         $removed = [] ;
 
-        $links = $this->ordered( $this->from( $resource , $id ) , $property ) ;
-        $index = $this->indexOf( $links , $link , $origin ) ;
-
-        if ( $index === null )
+        $removed = $this->atomic( function() use ( $id , $link , $origin , $property , $resource ) :array
         {
-            return false ;
-        }
+            $links = $this->ordered( $this->from( $resource , $id ) , $property ) ;
+            $index = $this->indexOf( $links , $link , $origin ) ;
 
-        if ( count( $links ) === 1 )
-        {
-            $this->assertEmptiable( $resource , $property , 1 ) ;
-        }
+            if ( $index === null )
+            {
+                return [] ;
+            }
 
-        $this->links->delete( [ Arango::VALUE => $link ] ) ;
+            if ( count( $links ) === 1 )
+            {
+                $this->assertEmptiable( $resource , $property , 1 ) ;
+            }
 
-        $removed = array_splice( $links , $index , 1 ) ;
+            $this->links->delete( [ Arango::VALUE => $link ] ) ;
 
-        $this->renumber( $links ) ;
+            $gone = array_splice( $links , $index , 1 ) ;
 
-        return true ;
+            $this->renumber( $links ) ;
+
+            return $gone ;
+        } ) ;
+
+        return $removed !== [] ;
     }
 
     /**
@@ -681,9 +664,16 @@ final readonly class MediaAttacher
      */
     public function detachBroken( ?string $type = null , array &$removed = [] ) :int
     {
-        $removed = $this->broken( $type ) ;
+        $removed = $this->atomic( function() use ( $type ) :array
+        {
+            $links = $this->broken( $type ) ;
 
-        return $this->remove( $removed ) ;
+            $this->remove( $links ) ;
+
+            return $links ;
+        } ) ;
+
+        return count( $removed ) ;
     }
 
     /**
@@ -697,7 +687,7 @@ final readonly class MediaAttacher
      */
     public function detachMedia( string $media ) :int
     {
-        return $this->remove( $this->usages( $media ) ) ;
+        return $this->atomic( fn() :int => $this->remove( $this->usages( $media ) ) ) ;
     }
 
     /**
@@ -713,11 +703,14 @@ final readonly class MediaAttacher
      */
     public function detachResource( MediaResource $resource , string $id ) :array
     {
-        $links = $this->links( $resource , $id ) ;
+        return $this->atomic( function() use ( $id , $resource ) :array
+        {
+            $links = $this->links( $resource , $id ) ;
 
-        $this->remove( $links ) ;
+            $this->remove( $links ) ;
 
-        return $links ;
+            return $links ;
+        } ) ;
     }
 
     /**
@@ -856,21 +849,24 @@ final readonly class MediaAttacher
      */
     public function move( MediaResource $resource , string $id , string $property , string $link , int $position , string $origin = MediaOrigin::MANUAL ) :?object
     {
-        $links = $this->ordered( $this->from( $resource , $id ) , $property ) ;
-        $index = $this->indexOf( $links , $link , $origin ) ;
-
-        if ( $index === null )
+        return $this->atomic( function() use ( $id , $link , $origin , $position , $property , $resource ) :?object
         {
-            return null ;
-        }
+            $links = $this->ordered( $this->from( $resource , $id ) , $property ) ;
+            $index = $this->indexOf( $links , $link , $origin ) ;
 
-        $moved = array_splice( $links , $index , 1 ) ;
+            if ( $index === null )
+            {
+                return null ;
+            }
 
-        array_splice( $links , max( 0 , min( $position , count( $links ) ) ) , 0 , $moved ) ;
+            $moved = array_splice( $links , $index , 1 ) ;
 
-        $this->renumber( $links ) ;
+            array_splice( $links , max( 0 , min( $position , count( $links ) ) ) , 0 , $moved ) ;
 
-        return $moved[ 0 ] ;
+            $this->renumber( $links ) ;
+
+            return $moved[ 0 ] ;
+        } ) ;
     }
 
     /**
@@ -918,7 +914,8 @@ final readonly class MediaAttacher
      * Replaces the media of a property of one media : the link there goes — when its origin is the one that replaces —,
      * a link to the media comes. The same media there already is left as it is, even if the rules would no longer take it.
      *
-     * Nothing is removed before the whole is checked.
+     * Nothing is removed before the whole is checked. With a transaction, a refusal leaves the link there, and `$removed` is empty ;
+     * without one, a refusal that comes late — someone else acts at the same moment — tells the links already gone.
      *
      * @param MediaResource $resource The type of the resource.
      * @param string        $id       The key of the resource.
@@ -951,22 +948,38 @@ final readonly class MediaAttacher
     )
     :object
     {
-        $removed = [] ;
+        $gone = [] ;
 
-        [ $kept , $leaving ] = $this->replacement( $resource , $id , $property , $media , $origin ) ;
-
-        $this->delete( $leaving ) ;
-
-        $removed = $leaving ;
-
-        if ( $kept !== null )
+        try
         {
-            $this->renumber( [ $kept ] ) ;
+            $link = $this->atomic( function() use ( $author , &$gone , $id , $media , $origin , $own , $property , $resource ) :object
+            {
+                [ $kept , $leaving ] = $this->replacement( $resource , $id , $property , $media , $origin ) ;
 
-            return $kept ;
+                $this->delete( $leaving ) ;
+
+                $gone = $leaving ;
+
+                if ( $kept !== null )
+                {
+                    $this->renumber( [ $kept ] ) ;
+
+                    return $kept ;
+                }
+
+                return $this->link( $resource , $id , $property , $media , 0 , $origin , $author , $own ) ;
+            } ) ;
+        }
+        catch ( Throwable $failure )
+        {
+            $removed = $this->atomic === null ? $gone : [] ;
+
+            throw $failure ;
         }
 
-        return $this->attach( $resource , $id , $property , $media , 0 , $origin , $author , $own ) ;
+        $removed = $gone ;
+
+        return $link ;
     }
 
     /**
@@ -998,70 +1011,7 @@ final readonly class MediaAttacher
             throw new InvalidArgumentException( sprintf( 'A source never names itself "%s".' , MediaOrigin::MANUAL ) ) ;
         }
 
-        $from     = $this->from( $resource , $id ) ;
-        $attached = 0 ;
-        $detached = 0 ;
-        $failures = [] ;
-
-        foreach ( $wanted as $property => $medias )
-        {
-            $targets = array_map( $this->to( ... ) , $medias ) ;
-            $current = $this->ordered( $from , $property ) ;
-            $leaving = array_filter
-            (
-                $current ,
-                static fn( object $link ) :bool => ( $link->{ MediaLinkField::ORIGIN } ?? null ) === $origin && !in_array( $link->{ Schema::_TO } ?? null , $targets , true )
-            ) ;
-
-            if ( $leaving !== [] && count( $leaving ) === count( $current ) && $this->requires( $resource->key , $property ) && !array_any( $medias , fn( string $media ) :bool => $this->admits( $resource , $property , $media ) ) )
-            {
-                $failures[] = sprintf( '%s · the property needs its media : its links stay' , $property ) ;
-                continue ;
-            }
-
-            foreach ( $leaving as $link )
-            {
-                $key = $link->{ Schema::_KEY } ?? null ;
-
-                if ( is_string( $key ) )
-                {
-                    $this->links->delete( [ Arango::VALUE => $key ] ) ;
-                    $detached++ ;
-                }
-            }
-
-            $present = array_map( static fn( object $link ) :mixed => $link->{ Schema::_TO } ?? null , $this->ordered( $from , $property ) ) ;
-
-            foreach ( $medias as $media )
-            {
-                if ( in_array( $this->to( $media ) , $present , true ) )
-                {
-                    continue ;
-                }
-
-                try
-                {
-                    $this->attach( $resource , $id , $property , $media , null , $origin ) ;
-                    $attached++ ;
-                }
-                catch ( MediaRejectedException $rejection )
-                {
-                    $failures[] = sprintf( '%s · %s · %s' , $property , $media , $rejection->getMessage() ) ;
-                }
-            }
-
-            $links = $this->ordered( $from , $property ) ;
-            $rank  = array_flip( $targets ) ;
-
-            $own    = array_filter( $links , static fn( object $link ) :bool => ( $link->{ MediaLinkField::ORIGIN } ?? null ) === $origin ) ;
-            $others = array_filter( $links , static fn( object $link ) :bool => ( $link->{ MediaLinkField::ORIGIN } ?? null ) !== $origin ) ;
-
-            usort( $own , static fn( object $a , object $b ) :int => ( $rank[ self::text( $a->{ Schema::_TO } ?? null ) ] ?? 0 ) <=> ( $rank[ self::text( $b->{ Schema::_TO } ?? null ) ] ?? 0 ) ) ;
-
-            $this->renumber( [ ...$own , ...array_values( $others ) ] ) ;
-        }
-
-        return [ 'attached' => $attached , 'detached' => $detached , 'failures' => $failures ] ;
+        return $this->atomic( fn() :array => $this->follow( $resource , $id , $origin , $wanted ) ) ;
     }
 
     /**
@@ -1317,6 +1267,32 @@ final readonly class MediaAttacher
     }
 
     /**
+     * Runs a work in one transaction, all or none ; as it is when the links have none ({@see __construct()}). It is never called
+     * in a work : the second transaction would wait for the first, without end.
+     *
+     * @template T
+     *
+     * @param Closure():T $work The work.
+     *
+     * @return T What the work returns.
+     *
+     * @throws Throwable What the work throws ; a {@see LogicException} when the transaction does not run it.
+     */
+    private function atomic( Closure $work ) :mixed
+    {
+        if ( $this->atomic === null )
+        {
+            return $work() ;
+        }
+
+        $done = [] ;
+
+        ( $this->atomic )( static function() use ( &$done , $work ) :void { $done = [ $work() ] ; } ) ;
+
+        return $done === [] ? throw new LogicException( 'The transaction of the links did not run its work.' ) : $done[ 0 ] ;
+    }
+
+    /**
      * Returns the links that go when a property is emptied, once checked.
      *
      * @return list<object>
@@ -1355,6 +1331,84 @@ final readonly class MediaAttacher
                 $this->links->delete( [ Arango::VALUE => $key ] ) ;
             }
         }
+    }
+
+    /**
+     * Sets the links a source holds on a resource : the work of the transaction of {@see sync()}.
+     *
+     * @param array<string, list<string>> $wanted The keys of the media, by name of property.
+     *
+     * @return array{ attached: int , detached: int , failures: list<string> }
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of the resource cannot be read.
+     */
+    private function follow( MediaResource $resource , string $id , string $origin , array $wanted ) :array
+    {
+        $from     = $this->from( $resource , $id ) ;
+        $attached = 0 ;
+        $detached = 0 ;
+        $failures = [] ;
+
+        foreach ( $wanted as $property => $medias )
+        {
+            $targets = array_map( $this->to( ... ) , $medias ) ;
+            $current = $this->ordered( $from , $property ) ;
+            $leaving = array_filter
+            (
+                $current ,
+                static fn( object $link ) :bool => ( $link->{ MediaLinkField::ORIGIN } ?? null ) === $origin && !in_array( $link->{ Schema::_TO } ?? null , $targets , true )
+            ) ;
+
+            if ( $leaving !== [] && count( $leaving ) === count( $current ) && $this->requires( $resource->key , $property ) && !array_any( $medias , fn( string $media ) :bool => $this->admits( $resource , $property , $media ) ) )
+            {
+                $failures[] = sprintf( '%s · the property needs its media : its links stay' , $property ) ;
+                continue ;
+            }
+
+            foreach ( $leaving as $link )
+            {
+                $key = $link->{ Schema::_KEY } ?? null ;
+
+                if ( is_string( $key ) )
+                {
+                    $this->links->delete( [ Arango::VALUE => $key ] ) ;
+                    $detached++ ;
+                }
+            }
+
+            $present = array_map( static fn( object $link ) :mixed => $link->{ Schema::_TO } ?? null , $this->ordered( $from , $property ) ) ;
+
+            foreach ( $medias as $media )
+            {
+                if ( in_array( $this->to( $media ) , $present , true ) )
+                {
+                    continue ;
+                }
+
+                try
+                {
+                    $this->link( $resource , $id , $property , $media , null , $origin , null , false ) ;
+                    $attached++ ;
+                }
+                catch ( MediaRejectedException $rejection )
+                {
+                    $failures[] = sprintf( '%s · %s · %s' , $property , $media , $rejection->getMessage() ) ;
+                }
+            }
+
+            $links = $this->ordered( $from , $property ) ;
+            $rank  = array_flip( $targets ) ;
+
+            $own    = array_filter( $links , static fn( object $link ) :bool => ( $link->{ MediaLinkField::ORIGIN } ?? null ) === $origin ) ;
+            $others = array_filter( $links , static fn( object $link ) :bool => ( $link->{ MediaLinkField::ORIGIN } ?? null ) !== $origin ) ;
+
+            usort( $own , static fn( object $a , object $b ) :int => ( $rank[ self::text( $a->{ Schema::_TO } ?? null ) ] ?? 0 ) <=> ( $rank[ self::text( $b->{ Schema::_TO } ?? null ) ] ?? 0 ) ) ;
+
+            $this->renumber( [ ...$own , ...array_values( $others ) ] ) ;
+        }
+
+        return [ 'attached' => $attached , 'detached' => $detached , 'failures' => $failures ] ;
     }
 
     /**
@@ -1448,6 +1502,70 @@ final readonly class MediaAttacher
         }
 
         return $rules ?? throw self::reject( MediaRejection::UNKNOWN_PROPERTY , sprintf( 'The type "%s" has no property "%s".' , $resource->key , $property ) ) ;
+    }
+
+    /**
+     * Checks a media, then links it to a property of a resource : the work of the transaction of {@see attach()}.
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of the resource cannot be read.
+     * @throws MediaRejectedException   When the link is refused.
+     */
+    private function link
+    (
+        MediaResource $resource ,
+        string        $id ,
+        string        $property ,
+        string        $media ,
+        ?int          $position ,
+        string        $origin ,
+        ?string       $author ,
+        bool          $own
+    )
+    :object
+    {
+        $from  = $this->from( $resource , $id ) ;
+        $rules = $this->admitted( $resource , $property , $media ) ;
+        $links = $this->ordered( $from , $property ) ;
+        $to    = $this->to( $media ) ;
+
+        if ( array_any( $links , static fn( object $link ) :bool => ( $link->{ Schema::_TO } ?? null ) === $to ) )
+        {
+            throw self::reject( MediaRejection::ALREADY_ATTACHED , sprintf( 'The media "%s" is already in the property "%s".' , $media , $rules->key() ) ) ;
+        }
+
+        if ( count( $links ) >= $rules->max )
+        {
+            throw self::reject( MediaRejection::PROPERTY_FULL , sprintf( 'The property "%s" holds %d media at most.' , $rules->key() , $rules->max ) ) ;
+        }
+
+        $place = max( 0 , min( $position ?? count( $links ) , count( $links ) ) ) ;
+
+        $link = $this->links->insert
+        ([
+            Arango::DOC =>
+            [
+                Schema::_FROM            => $from ,
+                Schema::_TO              => $to ,
+                Schema::ADDITIONAL_TYPE  => $resource->key ,
+                MediaLinkField::PROPERTY => $property ,
+                MediaLinkField::POSITION => $place ,
+                MediaLinkField::ORIGIN   => $origin ,
+                MediaLinkField::OWN      => $own ,
+                Schema::AUTHOR           => $author ,
+            ] ,
+        ]) ;
+
+        if ( !is_object( $link ) )
+        {
+            throw self::reject( MediaRejection::UNKNOWN_MEDIA , sprintf( 'The media "%s" could not be linked.' , $media ) ) ;
+        }
+
+        array_splice( $links , $place , 0 , [ $link ] ) ;
+
+        $this->renumber( $links ) ;
+
+        return $link ;
     }
 
     /**

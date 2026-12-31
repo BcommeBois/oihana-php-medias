@@ -73,6 +73,33 @@ $properties = new MediaProperties
 
 Without the transaction, the last change written may undo the other.
 
+### Two images chosen at the same moment
+
+The rules `max` and `required` also hold when two people change the images of the same record at the same moment. The library counts the images and writes in one go : the second person waits for the first.
+
+Example : the shop has no logo. Lea and Paul each choose one at the same moment. The record keeps a single logo, the last one chosen.
+
+| What two people do at the same time | What happens |
+|---|---|
+| They each choose a logo | The last one chosen stays. The other leaves, as a logo replaced does |
+| They each add a photo, and there is one place left | The second one receives `propertyFull` |
+| They each remove a photo of a required property that has two | The second one receives `requiredProperty` |
+| They change the order of the photos | The two changes are made one after the other |
+
+For this, `MediaAttacher` receives a transaction, which reserves the collection of the links :
+
+```php
+$attacher = new MediaAttacher
+(
+    $links , $medias , $properties , 'medias' , $catalogues ,
+    atomic : fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'shop_has_media' ] )
+) ;
+```
+
+Never call `MediaAttacher` in a transaction that already reserves this collection : the second one would wait for the first, without end.
+
+Without a transaction, the rules are checked just before writing, and two simultaneous actions may still both pass.
+
 ## Write and read
 
 `MediaDocumentsController` writes the media with the rest of the record. A single request changes the name and the logo :

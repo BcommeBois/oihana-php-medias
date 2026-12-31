@@ -119,6 +119,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Fixed
 
+- 2026-12-31 — Two people who change the media of a record at the same moment no longer break the rules of its property. The links were
+  counted first, written after : a shop could have two logos, a gallery one image too many or two at the same rank, and a property
+  that needs its media could be left empty. Both were told it was done.
+  - **`MediaAttacher` takes a transaction as its last parameter, `atomic`**, which holds the collection of the links. Reading, checking
+    and writing are in it, for a media attached, replaced, moved or removed, for the links a source sets, and for those removed with a
+    media or a resource. Of two people who choose a logo, the last one is kept ; of two who fill a gallery, the second one receives
+    `propertyFull`.
+  - A replacement that fails leaves the media there. Without a transaction, nothing changes.
+- 2026-12-31 — A media thrown away while someone puts it in a record is no longer in both places : the record showed nothing, and who
+  threw it away was not told it was used. `DELETE /medias/{id}` reads its uses and writes in the transaction of `MediaFolders`.
+  - **This transaction must declare the collection of the links between the media and the resources**, besides the folders, the media,
+    the shares and the share links. A media chosen first answers `409` with `used` to who throws it away ; one thrown away first is
+    refused with `unknownMedia` to who chooses it.
+  - Without a transaction, nothing changes.
 - 2026-12-31 — Two people who change a catalogue at the same moment no longer undo each other's change. A change writes the catalogue
   whole, read a moment before : a new color could bring back the download someone had just forbidden, or open a catalogue just
   archived, and both were told it was done. The properties of media had the same defect.

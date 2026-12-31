@@ -78,10 +78,17 @@ final class MediaFolders
      *                                                                 open a folder. It holds the folders, the media,
      *                                                                 their shares and their share links for itself
      *                                                                 (`exclusive`) : a file sent meanwhile waits, and is
-     *                                                                 settled after ({@see settle()}).
+     *                                                                 settled after ({@see settle()}). It holds the links
+     *                                                                 between the media and the resources too, when there
+     *                                                                 are some : a media thrown away is not put in a
+     *                                                                 resource in between ({@see MediaAttacher}).
      *
      * ```php
-     * fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias' , 'folders' , 'shares' , 'links' ] )
+     * fn( Closure $work ) :mixed => $database->withTransaction
+     * (
+     *     $work ,
+     *     exclusive : [ 'medias' , 'folders' , 'shares' , 'share_links' , 'resource_has_media' ]
+     * )
      * ```
      */
     public function __construct

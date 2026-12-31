@@ -54,7 +54,7 @@ Trois réglages du projet sont nécessaires :
 
 - `MediasController`, `MediaAttachmentsController`, `MediaImporter` et `MediaDepositExaminer` reçoivent un `MediaPurger`. Sans lui, le média reste dans un dossier qui n'existe plus.
 - `MediaFolders` reçoit une transaction. Les règles de l'arbre y sont vérifiées, et la fiche y est écrite, en une seule fois.
-- Cette transaction déclare les collections des dossiers, des médias, des partages et des liens de partage : supprimer un dossier supprime aussi ses partages et ses liens.
+- Cette transaction déclare les collections des dossiers, des médias, des partages et des liens de partage : supprimer un dossier supprime aussi ses partages et ses liens. Elle déclare aussi la collection des liens entre les fiches et les médias, s'il y en a : jeter un média vérifie qu'aucune fiche ne l'utilise.
 
 Pour lister un dossier :
 
@@ -98,6 +98,8 @@ Jeter le logo d'un magasin ferait disparaître ce logo de la fiche du magasin. L
 ```json
 { "status" : "error" , "code" : 409 , "reason" : "used" }
 ```
+
+La règle tient aussi au même moment. Exemple : Léa choisit « logo.png » pour un magasin pendant que Paul le jette. Si Léa passe la première, Paul reçoit `used` ; sinon, Léa reçoit `unknownMedia`. Il faut pour cela la transaction de `MediaFolders`, et celle de `MediaAttacher` (voir [Propriétés](properties.md#deux-images-choisies-au-même-moment)).
 
 Si la personne confirme, l'application recommence avec `?force=true`. Cette confirmation ne suffit pas quand le média est obligatoire (`requiredProperty`) : il faut alors le remplacer. Voir [Propriétés](properties.md).
 

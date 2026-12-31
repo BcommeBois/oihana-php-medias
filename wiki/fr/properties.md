@@ -73,6 +73,33 @@ $properties = new MediaProperties
 
 Sans la transaction, le dernier changement écrit peut annuler l'autre.
 
+### Deux images choisies au même moment
+
+La règle `max` et la règle `required` tiennent aussi quand deux personnes changent les images d'une même fiche au même moment. La bibliothèque compte les images et écrit en une seule fois : la seconde personne attend la première.
+
+Exemple : le magasin n'a pas de logo. Léa et Paul en choisissent chacun un au même moment. La fiche garde un seul logo, le dernier choisi.
+
+| Ce que font deux personnes en même temps | Ce qui se passe |
+|---|---|
+| Elles choisissent chacune un logo | Le dernier choisi reste. L'autre s'en va, comme un logo remplacé |
+| Elles ajoutent chacune une photo, et il reste une place | La seconde reçoit `propertyFull` |
+| Elles retirent chacune une photo d'une propriété obligatoire qui en a deux | La seconde reçoit `requiredProperty` |
+| Elles changent l'ordre des photos | Les deux changements sont faits l'un après l'autre |
+
+Pour cela, `MediaAttacher` reçoit une transaction, qui réserve la collection des liens :
+
+```php
+$attacher = new MediaAttacher
+(
+    $links , $medias , $properties , 'medias' , $catalogues ,
+    atomic : fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'shop_has_media' ] )
+) ;
+```
+
+N'appelez jamais `MediaAttacher` dans une transaction qui réserve déjà cette collection : la seconde attendrait la première sans fin.
+
+Sans transaction, les règles sont vérifiées juste avant d'écrire, et deux gestes simultanés peuvent encore passer.
+
 ## Écrire et lire
 
 `MediaDocumentsController` écrit le média avec le reste de la fiche. Une seule requête change le nom et le logo :

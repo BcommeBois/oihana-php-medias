@@ -54,7 +54,7 @@ The project has three things to set :
 
 - `MediasController`, `MediaAttachmentsController`, `MediaImporter` and `MediaDepositExaminer` receive a `MediaPurger`. Without it, the media stays in a folder that no longer exists.
 - `MediaFolders` receives a transaction. The rules of the tree are checked there, and the record is written, in one go.
-- This transaction declares the collections of the folders, of the media, of the shares and of the share links : removing a folder also removes its shares and its links.
+- This transaction declares the collections of the folders, of the media, of the shares and of the share links : removing a folder also removes its shares and its links. It also declares the collection of the links between the records and the media, when there are some : throwing a media away checks that no record uses it.
 
 To list a folder :
 
@@ -98,6 +98,8 @@ Throwing away the logo of a shop would remove this logo from the record of the s
 ```json
 { "status" : "error" , "code" : 409 , "reason" : "used" }
 ```
+
+The rule also holds at the same moment. Example : Lea chooses “logo.png” for a shop while Paul throws it away. When Lea comes first, Paul receives `used` ; otherwise, Lea receives `unknownMedia`. This needs the transaction of `MediaFolders`, and the one of `MediaAttacher` (see [Properties](properties.md#two-images-chosen-at-the-same-moment)).
 
 If the person confirms, the application asks again with `?force=true`. This confirmation is not enough when the media is required (`requiredProperty`) : it must then be replaced. See [Properties](properties.md).
 

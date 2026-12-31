@@ -81,7 +81,8 @@ trait MediaTrashTrait
      *
      * A media the resources use answers `409`, `reason` = `used`, and `count`, how many times : `?force=true` confirms it. One
      * a property needs answers `409`, `reason` = `requiredProperty`, confirmed or not ({@see MediaUsagesTrait::useRefusal()}).
-     * The links stay : a media restored is shown again.
+     * The links stay : a media restored is shown again. The uses are read and the media written in the transaction of the
+     * folders ({@see MediaFolders::atomic()}) : nobody puts the media in a resource in between.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -97,30 +98,17 @@ trait MediaTrashTrait
      */
     public function delete( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $media = $this->managed( $request , $args , false , $denial , static fn( MediaAccess $access ) :bool => $access->leaves() ) ;
+        // Its uses read and the media written together : no resource takes it in between.
 
-        if ( $media === null )
+        $failure = null ;
+        $work    = function() use ( $args , &$failure , $request , $response ) :mixed
         {
-            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
-        }
+            return $this->throwAway( $request , $response , $args , $failure ) ;
+        } ;
 
-        $refusal = $this->useRefusal( $request , $this->keyOf( $args ) ) ;
+        $trashed = $this->folders === null ? $work() : $this->folders->atomic( $work ) ;
 
-        if ( $refusal !== null )
-        {
-            return $this->fail( $request , $response , self::REJECTION_STATUS[ $refusal->reason ] , $refusal->getMessage() , [ Output::REASON => $refusal->reason , ...$refusal->details ] ) ;
-        }
-
-        $catalogue = $media->{ MediaProp::CATALOGUE } ?? null ;
-        $rules     = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;
-
-        $trashed = $this->model->update
-        ([
-            Arango::DOC   => mediaTrashFields( now() , $this->account( $request ) , $rules ) ,
-            Arango::VALUE => $this->keyOf( $args ) ,
-        ]) ;
-
-        return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? $trashed ;
+        return $failure ?? $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? $trashed ;
     }
 
     /**
@@ -284,5 +272,50 @@ trait MediaTrashTrait
         ]) ;
 
         return $restored === null ? HttpStatusCode::NOT_FOUND : HttpStatusCode::OK ;
+    }
+
+    /**
+     * Puts a media in the trash, once checked : the work of the transaction of {@see delete()}.
+     *
+     * @param Request|null         $request  The request.
+     * @param Response|null        $response The response.
+     * @param array<string, mixed> $args     The arguments of the route : `id`, the key of the media.
+     * @param mixed                $failure  Set to the answer of a refusal.
+     *
+     * @return mixed The record ; null when it is refused : nothing is written.
+     *
+     * @throws BindException                If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException              When the capability cannot be checked.
+     * @throws DateInvalidTimeZoneException
+     * @throws DateMalformedStringException
+     */
+    private function throwAway( ?Request $request , ?Response $response , array $args , mixed &$failure ) :mixed
+    {
+        $media = $this->managed( $request , $args , false , $denial , static fn( MediaAccess $access ) :bool => $access->leaves() ) ;
+
+        if ( $media === null )
+        {
+            $failure = $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+
+            return null ;
+        }
+
+        $refusal = $this->useRefusal( $request , $this->keyOf( $args ) ) ;
+
+        if ( $refusal !== null )
+        {
+            $failure = $this->fail( $request , $response , self::REJECTION_STATUS[ $refusal->reason ] , $refusal->getMessage() , [ Output::REASON => $refusal->reason , ...$refusal->details ] ) ;
+
+            return null ;
+        }
+
+        $catalogue = $media->{ MediaProp::CATALOGUE } ?? null ;
+        $rules     = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;
+
+        return $this->model->update
+        ([
+            Arango::DOC   => mediaTrashFields( now() , $this->account( $request ) , $rules ) ,
+            Arango::VALUE => $this->keyOf( $args ) ,
+        ]) ;
     }
 }

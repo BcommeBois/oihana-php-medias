@@ -25,6 +25,7 @@ use ReflectionClass ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
 
+use tests\oihana\medias\ChangesMeanwhile ;
 use tests\oihana\medias\MediaLinksModel ;
 use tests\oihana\medias\MediaMoverModel ;
 use tests\oihana\medias\MediaPropertiesModel ;
@@ -42,6 +43,8 @@ use tests\oihana\medias\MediaPropertiesModel ;
 #[CoversClass( MediasController::class )]
 final class MediasControllerUsedTest extends MediasControllerTestCase
 {
+    use ChangesMeanwhile ;
+
     /**
      * The capabilities of a manager of the posters, who publishes them, and sends into the drafts.
      */
@@ -105,7 +108,7 @@ final class MediasControllerUsedTest extends MediasControllerTestCase
     {
         $controller = $this->controller( $granted ) ;
         $reflection = new ReflectionClass( MediasController::class ) ;
-        $folders    = new MediaFolders( $this->folderRecords , $this->records ) ;
+        $folders    = new MediaFolders( $this->folderRecords , $this->records , $this->atomic ) ;
 
         $reflection->getProperty( 'attacher' )->setValue( $controller , $this->attacher ) ;
         $reflection->getProperty( 'mover'    )->setValue( $controller , new MediaMover( $this->catalogues , new MediaMoverModel( $this->records ) , $folders , $this->attacher , $this->properties ) ) ;
@@ -137,6 +140,17 @@ final class MediasControllerUsedTest extends MediasControllerTestCase
         $this->assertCount( 2 , $this->links->edges , 'the links stay' ) ;
 
         $this->assertSame( 200 , $this->ask( 'restore' )[ 0 ] , 'restored, it is shown again' ) ;
+    }
+
+    public function testAMediaPutInAResourceAsItIsThrownAwayStays() :void
+    {
+        $this->links->edges = [] ;
+
+        $this->atomic = $this->meanwhile( fn() :object => $this->attacher->attach( $this->shops , '12' , 'photos' , $this->key ) ) ;
+
+        $this->assertSame( [ 409 , MediaRejection::USED , 1 ] , $this->ask( 'delete' ) ) ;
+        $this->assertNull( $this->field( MediaProp::TRASHED ) ) ;
+        $this->assertSame( 1 , $this->transactions ) ;
     }
 
     public function testAMediaUsedNowhereNeedsNoConfirmation() :void

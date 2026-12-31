@@ -2,7 +2,9 @@
 
 namespace tests\oihana\medias ;
 
+use Closure ;
 use InvalidArgumentException ;
+use LogicException ;
 
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
@@ -51,6 +53,8 @@ use xyz\oihana\schema\medias\VideoObject ;
 #[CoversClass( MediaAttacher::class )]
 final class MediaAttacherTest extends TestCase
 {
+    use ChangesMeanwhile ;
+
     private MediaAttacher $attacher ;
 
     private Catalogues $catalogues ;
@@ -958,5 +962,164 @@ final class MediaAttacherTest extends TestCase
 
         $this->assertSame( [ 12 => '1' , 14 => '2' ] , $medias , 'neither another property, nor a resource not asked' ) ;
         $this->assertSame( [] , $this->attacher->medias( $this->shops , [] , 'logo' ) ) ;
+    }
+
+    /**
+     * Returns the links with a transaction, and the change of someone else made as the first one starts.
+     *
+     * @param Closure(MediaAttacher):mixed|null $change The change, given links of its own.
+     */
+    private function whileSomeone( ?Closure $change = null ) :MediaAttacher
+    {
+        return new MediaAttacher
+        (
+            $this->links , $this->medias , $this->properties , 'medias' ,
+            atomic : $this->meanwhile( $change === null ? null : fn() :mixed => $change( $this->attacher ) )
+        ) ;
+    }
+
+    public function testTwoFirstMediaOfAPropertyOfOneMediaLeaveTheLastOne() :void
+    {
+        $removed  = [] ;
+        $attacher = $this->whileSomeone( fn( MediaAttacher $other ) :object => $other->replace( $this->shops , '12' , 'logo' , '1' ) ) ;
+
+        $attacher->replace( $this->shops , '12' , 'logo' , '2' , removed : $removed ) ;
+
+        $this->assertSame( [ '0:medias/2' ] , $this->links->order( 'places/12' , 'logo' ) ) ;
+        $this->assertSame( [ 'medias/1' ] , self::ends( $removed ) , 'the one of someone else is given back' ) ;
+        $this->assertSame( 1 , $this->transactions ) ;
+    }
+
+    public function testTheSameMediaChosenTwiceAtOnceIsLinkedOnce() :void
+    {
+        $removed  = [] ;
+        $attacher = $this->whileSomeone( fn( MediaAttacher $other ) :object => $other->replace( $this->shops , '12' , 'logo' , '1' ) ) ;
+
+        $attacher->replace( $this->shops , '12' , 'logo' , '1' , removed : $removed ) ;
+
+        $this->assertSame( [ '0:medias/1' ] , $this->links->order( 'places/12' , 'logo' ) ) ;
+        $this->assertSame( [] , $removed ) ;
+    }
+
+    public function testAPropertyIsNeverOverfullWhenTwoMediaComeAtOnce() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+
+        $attacher = $this->whileSomeone( fn( MediaAttacher $other ) :object => $other->attach( $this->shops , '12' , 'photos' , '3' ) ) ;
+
+        $this->refused( MediaRejection::PROPERTY_FULL , fn() => $attacher->attach( $this->shops , '12' , 'photos' , '4' ) ) ;
+
+        $this->assertSame( [ '0:medias/1' , '1:medias/2' , '2:medias/3' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+    }
+
+    public function testAPropertyThatNeedsItsMediaKeepsOneWhenTwoLeaveAtOnce() :void
+    {
+        $this->properties->change( 'shops.photos' , [ 'required' => true ] ) ;
+
+        $first  = self::field( $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) , '_key' ) ;
+        $second = self::field( $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) , '_key' ) ;
+
+        $removed  = [] ;
+        $attacher = $this->whileSomeone( fn( MediaAttacher $other ) :bool => $other->detach( $this->shops , '12' , 'photos' , $first ) ) ;
+
+        $this->refused( MediaRejection::REQUIRED_PROPERTY , function() use ( $attacher , &$removed , $second ) :void
+        {
+            $attacher->detach( $this->shops , '12' , 'photos' , $second , removed : $removed ) ;
+        } ) ;
+
+        $this->assertSame( [ '0:medias/2' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+        $this->assertSame( [] , $removed ) ;
+    }
+
+    public function testTheRanksHaveNoGapWhenTwoMediaMoveAtOnce() :void
+    {
+        $keys = [] ;
+
+        foreach ( [ '1' , '2' , '3' ] as $media )
+        {
+            $keys[] = self::field( $this->attacher->attach( $this->shops , '12' , 'photos' , $media ) , '_key' ) ;
+        }
+
+        $attacher = $this->whileSomeone( fn( MediaAttacher $other ) :?object => $other->move( $this->shops , '12' , 'photos' , $keys[ 0 ] , 2 ) ) ;
+
+        $attacher->move( $this->shops , '12' , 'photos' , $keys[ 2 ] , 0 ) ;
+
+        $this->assertSame( [ '0:medias/3' , '1:medias/2' , '2:medias/1' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+    }
+
+    /**
+     * Each change runs in one transaction : the one of a replacement, or of a source, that links a media has no other in it.
+     */
+    public function testEachChangeRunsInOneTransaction() :void
+    {
+        $attacher = $this->whileSomeone() ;
+        $link     = self::field( $attacher->attach( $this->shops , '12' , 'photos' , '1' ) , '_key' ) ;
+
+        $changes =
+        [
+            'move'           => fn() => $attacher->move( $this->shops , '12' , 'photos' , $link , 0 ) ,
+            'detach'         => fn() => $attacher->detach( $this->shops , '12' , 'photos' , $link ) ,
+            'replace'        => fn() => $attacher->replace( $this->shops , '12' , 'logo' , '1' ) ,
+            'clear'          => fn() => $attacher->clear( $this->shops , '12' , 'logo' ) ,
+            'sync'           => fn() => $attacher->sync( $this->shops , '12' , 'catalog' , [ 'photos' => [ '1' , '2' ] , 'logo' => [ '3' ] ] ) ,
+            'detachMedia'    => fn() => $attacher->detachMedia( '1' ) ,
+            'detachResource' => fn() => $attacher->detachResource( $this->shops , '12' ) ,
+            'detachBroken'   => fn() => $attacher->detachBroken() ,
+        ] ;
+
+        foreach ( $changes as $name => $change )
+        {
+            $this->transactions = 0 ;
+
+            $change() ;
+
+            $this->assertSame( 1 , $this->transactions , $name ) ;
+        }
+
+        $this->assertSame( [] , $this->links->edges ) ;
+    }
+
+    /**
+     * Returns links whose model links no media, with a transaction or without.
+     *
+     * @param Closure(Closure():mixed):mixed|null $atomic
+     */
+    private function unwritten( ?Closure $atomic = null ) :MediaAttacher
+    {
+        $links = $this->createStubForIntersectionOfInterfaces( [ CountModel::class , DeleteModel::class , InsertModel::class , ListModel::class , UpdateModel::class ] ) ;
+
+        $links->method( 'delete' )->willReturnCallback( $this->links->delete( ... ) ) ;
+        $links->method( 'insert' )->willReturn( null ) ;
+        $links->method( 'list'   )->willReturnCallback( $this->links->list( ... ) ) ;
+
+        return new MediaAttacher( $links , $this->medias , $this->properties , 'medias' , atomic : $atomic ) ;
+    }
+
+    public function testAReplacementThatFailsTellsTheLinksGoneOnlyWithoutATransaction() :void
+    {
+        foreach ( [ 'without a transaction' => [ null , [ 'medias/1' ] ] , 'with one' => [ $this->meanwhile() , [] ] ] as $case => [ $atomic , $expected ] )
+        {
+            $removed  = [] ;
+            $attacher = $this->unwritten( $atomic ) ;
+
+            $this->attacher->replace( $this->shops , '12' , 'logo' , '1' ) ;
+
+            $this->refused( MediaRejection::UNKNOWN_MEDIA , function() use ( $attacher , &$removed ) :void
+            {
+                $attacher->replace( $this->shops , '12' , 'logo' , '2' , removed : $removed ) ;
+            } ) ;
+
+            $this->assertSame( $expected , self::ends( $removed ) , $case ) ;
+        }
+    }
+
+    public function testATransactionThatDoesNotRunItsWorkIsTold() :void
+    {
+        $attacher = new MediaAttacher( $this->links , $this->medias , $this->properties , 'medias' , atomic : static fn( Closure $work ) :mixed => null ) ;
+
+        $this->expectException( LogicException::class ) ;
+
+        $attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
     }
 }
